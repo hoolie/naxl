@@ -37,9 +37,12 @@ public static class Decode
 public static class Runner
 {
     public static async Task<Res> Execute<Req, ReqRes, Res>(
-        FetchStep<Req, ReqRes, Res> step,
-        Func<IReadOnlyList<Req>, Task<IReadOnlyList<ReqRes>>> fetch)
+        Fetch<Req, ReqRes, Res> program,
+        Func<Req, Task<ReqRes>> fetch) where Req : notnull
     {
+        var runtime = new Runtime<Req, ReqRes>();
+        Task FetchAndAddResponse(Req req) => fetch(req).Then(resp => runtime.Add(req, resp));
+        var step = program(runtime);
         while (true)
         {
             switch (step)
@@ -48,8 +51,14 @@ public static class Runner
                     return value;
 
                 case Blocked<Req, ReqRes, Res>(var requests, var continuation):
-                    var results = await fetch(requests);
-                    step = continuation(results);
+
+
+                    var results =
+                        requests.Where(req => runtime.TryGetResult(req) is None<ReqRes>)
+                            .Select(FetchAndAddResponse);
+                    await Task.WhenAll(results);
+                    
+                    step = continuation();
                     break;
 
                 default:
