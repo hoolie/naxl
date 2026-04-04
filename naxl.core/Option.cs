@@ -1,4 +1,4 @@
-namespace naxl.core;
+namespace Naxl.Core;
 
 public abstract record Option<T>
 {

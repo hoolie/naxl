@@ -1,0 +1,4 @@
+- fetch variables from external scope 
+- create interceptor
+- parallelize continuations
+- cleanup code

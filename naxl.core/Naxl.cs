@@ -1,43 +1,60 @@
-﻿namespace naxl.core;
+﻿namespace Naxl.Core;
 
-public class Runtime<TKey,TValue> where TKey : notnull
+public static class Naxl
 {
-    private readonly Dictionary<TKey, TValue> _dict = new();
-
-    public void Add(TKey key, TValue value) => _dict.Add(key, value);
-
-    public Option<TValue> TryGetResult(TKey key) =>
-        _dict.TryGetValue(key, out var value)
-            ? new Some<TValue>(value)
-            : new None<TValue>();
+    public static Fetch<T> Do<T>(Func<Fetch<T>> expr) => expr();
+}
+public interface IRuntime
+{
+    void Add(IRequest key, object value);
+    Option<object> TryGetResult(IRequest key);
 }
 
-public delegate FetchStep<Req, ReqRes, A> Continuation<Req, ReqRes, A>();
+public class Runtime : IRuntime 
+{
+    private readonly Dictionary<IRequest, object> _dict = new();
 
-public abstract record FetchStep<Req, ReqRes, Res>;
+    public void Add(IRequest key, object value) => _dict.Add(key, value);
 
-public sealed record Blocked<Req, ReqRes, Res>(
-    IReadOnlyList<Req> Requests,
-    Continuation<Req, ReqRes, Res> Continuation) : FetchStep<Req, ReqRes, Res>;
+    public Option<object> TryGetResult(IRequest key) =>
+        _dict.TryGetValue(key, out var value)
+            ? new Some<object>(value)
+            : new None<object>();
+}
+public interface IRequest<out TResponse> : IRequest
+{
+}
 
-public sealed record Done<Req, ReqRes, Res>(Res Value) : FetchStep<Req, ReqRes, Res>;
+public interface IRequest
+{
+}
 
-public delegate FetchStep<Req, ReqRes, Res> Fetch<Req, ReqRes, Res>(Runtime<Req,ReqRes> runtime);
+public delegate FetchStep<A> Continuation<A>();
+
+public abstract record FetchStep<Res>;
+
+public sealed record Blocked<Res>(
+    IReadOnlyList<IRequest> Requests,
+    Continuation< Res> Continuation) : FetchStep<Res>;
+
+public sealed record Done<Res>(Res Value) : FetchStep<Res>;
+
+public delegate FetchStep<Res> Fetch<Res>(Runtime runtime);
 // public sealed record Blocked<Req, Res>(Req Request, Action<Res> Continuation);
 // public sealed record Done<Req, Res>(Res Value);
 // public union FetchStep<Req,Res>(Blocked<Req,Res>, Done<Req,Res>);
-
+public class OptimizeAttribute : Attribute;
 public static class Fetch
 {
-    public static Fetch<Req, ReqRes, ReqRes> Request<Req, ReqRes>(Req req) =>
-        runtime => runtime.TryGetResult(req) switch
+    public static Fetch<T> Request<T>(IRequest<T> req) =>
+        runtime => runtime.TryGetResult<T>(req) switch
         {
-            Some<ReqRes> some => new Done<Req, ReqRes, ReqRes>(some.Value),
-            None<ReqRes> => new Blocked<Req, ReqRes, ReqRes>(
+            Some<T> some => new Done<T>(some.Value),
+            None<T> => new Blocked<T>(
                 [req],
-                () => runtime.TryGetResult(req) switch
+                () => runtime.TryGetResult<T>(req) switch
                 {
-                    Some<ReqRes> some => new Done<Req, ReqRes, ReqRes>(
+                    Some<T> some => new Done<T>(
                         some.Value), 
                     _ => throw new ArgumentOutOfRangeException()
                 }),
@@ -57,43 +74,60 @@ public static class FetchExt
         public async Task<R> Bind<R>(Func<T, Task<R>> f) => await f(await t);
     }
 
-    extension<Req, ReqRes, A>(FetchStep<Req, ReqRes, A> a)
+    extension(IRuntime runtime)
     {
-        public FetchStep<Req, ReqRes, B> Map<B>(Func<A, B> f) =>
+        public Option<T> TryGetResult<T>(IRequest req) => runtime.TryGetResult(req).Map(resp => (T)resp);
+    }
+
+    extension<A>(Fetch<A> a)
+    {
+
+        public Fetch<B> Map<B>(Func<A, B> f) => runtime => a(runtime).Map(f);
+        public Fetch<B> Bind<B>(Func<A, Fetch<B>> f) => runtime => a(runtime).Bind(step =>  f(step)(runtime));
+        public Fetch<C> Zip<B,C>(Fetch<B> b, Func<A, B, C> f) => runtime =>  a(runtime).Zip(b(runtime), f);
+
+        public Fetch<B> Select<B>(Func<A, B> f) => runtime => a(runtime).Map(f);
+        public Fetch<C> SelectMany<B, C>(Func<A, Fetch<B>> bind, Func<A, B, C> merge) =>
+            a.Bind(_a => bind(_a).Map(_b => merge(_a, _b)));
+
+    }
+    extension<A>(FetchStep<A> a)
+    {
+        public FetchStep<B> Map<B>(Func<A, B> f) =>
             a switch
             {
-                Blocked<Req, ReqRes, A> blocked =>
-                    new Blocked<Req, ReqRes, B>(blocked.Requests, () => blocked.Continuation().Map(f)),
-                Done<Req, ReqRes, A>(var value) => new Done<Req, ReqRes, B>(f(value)),
+                Blocked<A> blocked =>
+                    new Blocked<B>(blocked.Requests, () => blocked.Continuation().Map(f)),
+                Done<A>(var value) => new Done<B>(f(value)),
                 _ => throw new ArgumentOutOfRangeException(nameof(a))
             };
-
-        public FetchStep<Req, ReqRes, B> Bind<B>(Func<A, FetchStep<Req, ReqRes, B>> f) =>
+    
+        public FetchStep<B> Bind<B>(Func<A, FetchStep<B>> f) =>
             a switch
             {
-                Blocked<Req, ReqRes, A>(var reqs, var cont) =>
-                    new Blocked<Req, ReqRes, B>(
+                Blocked<A>(var reqs, var cont) =>
+                    new Blocked<B>(
                         reqs,
                         ()=> cont().Bind(f)),
-                Done<Req, ReqRes, A>(var value) => f(value),
+                Done<A>(var value) => f(value),
                 _ => throw new ArgumentOutOfRangeException(nameof(a))
             };
-
-        public FetchStep<Req, ReqRes, C> Zip<B, C>(FetchStep<Req, ReqRes, B> b, Func<A, B, C> f) =>
+    
+        public FetchStep<C> Zip<B, C>(FetchStep<B> b, Func<A, B, C> f) =>
             (a, b) switch
             {
-                (Done<Req, ReqRes, A>(var _a), Done<Req, ReqRes, B>(var _b)) => new Done<Req, ReqRes, C>(f(_a, _b)),
-                (Blocked<Req, ReqRes, A>(var reqs, var cont), Done<Req, ReqRes, B>(var _b)) =>
-                    new Blocked<Req, ReqRes, C>(
+                (Done<A>(var _a), Done<B>(var _b)) => new Done<C>(f(_a, _b)),
+                (Blocked<A>(var reqs, var cont), Done<B>(var _b)) =>
+                    new Blocked<C>(
                         reqs,
                         () => cont().Map(_a => f(_a, _b))),
-
-                (Done<Req, ReqRes, A>(var _a), Blocked<Req, ReqRes, B>(var reqs, var cont)) =>
-                    new Blocked<Req, ReqRes, C>(
+    
+                (Done<A>(var _a), Blocked<B>(var reqs, var cont)) =>
+                    new Blocked<C>(
                         reqs,
                         () => cont().Map(_b => f(_a, _b))),
-                (Blocked<Req, ReqRes, A>(var reqsA, var contA), Blocked<Req, ReqRes, B>(var reqsB, var contB)) =>
-                    new Blocked<Req, ReqRes, C>(
+                (Blocked<A>(var reqsA, var contA), Blocked<B>(var reqsB, var contB)) =>
+                    new Blocked<C>(
                         reqsA.Concat(reqsB).ToArray(),
                         () => contA().Zip(contB(), f)
                     ),
@@ -110,4 +144,77 @@ public static class FetchExt
     //             .Bind(res => Execute(res, fetch)),
     //         _ => throw new ArgumentOutOfRangeException(nameof(step), step, null)
     //     };
+}
+
+
+public interface IRequestBatchHandler
+{
+    Task ExecuteBatchAsync(
+        IReadOnlyList<IRequest> requests,
+        IRuntime runtime,
+        CancellationToken cancellationToken = default);
+}
+public static class Runner
+{
+
+    public static async Task<Res> Execute<Res>(
+        Fetch<Res> program,
+        IRequestBatchHandler handler,
+        CancellationToken cancellationToken = default)
+
+    {
+        var runtime = new Runtime();
+        var step = program(runtime);
+        while (true)
+        {
+            switch (step)
+            {
+                case Done<Res>(var value):
+                    return value;
+
+                case Blocked<Res>(var requests, var continuation):
+
+
+                    var missingRequests =
+                        requests.Where(req => runtime.TryGetResult(req) is None<object>)
+                            .ToArray();
+                    await handler.ExecuteBatchAsync(missingRequests, runtime, cancellationToken);
+                    
+                    step = continuation();
+                    break;
+
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(step));
+            }
+        }
+    }
+    public static async Task<Res> Execute<Res,T>(
+        Fetch<Res> program,
+        Func<IRequest<T>, Task<T>> fetch) 
+    {
+        var runtime = new Runtime();
+        var step = program(runtime);
+        while (true)
+        {
+            switch (step)
+            {
+                case Done<Res>(var value):
+                    return value;
+
+                case Blocked<Res>(var requests, var continuation):
+
+
+                    var results =
+                        requests.Where(req => runtime.TryGetResult(req) is None<T>)
+                            .Select(req => fetch((IRequest<T>)req).Then(resp => runtime.Add(req, resp)));
+                    await Task.WhenAll(results);
+                    
+                    step = continuation();
+                    break;
+
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(step));
+            }
+        }
+    }
 }
