@@ -102,6 +102,7 @@ public class GeneratorTests
         
             public static Fetch<BerryDto> berry(string name) =>
                            Fetch.Request(new GetBerry(name));
+            [Optimize]
             public static Fetch<string> GetText(string pokeA, string pokeB) => from a in pokemon(pokeA)
                 from b in pokemon(pokeB)
                 let totalWeight = a.Weight + b.Weight

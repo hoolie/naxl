@@ -6,12 +6,13 @@
         <LangVersion>preview</LangVersion>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
-        <Features>InterceptorsPreview</Features>
-        <InterceptorsPreviewNamespaces>
-            $(InterceptorsPreviewNamespaces);Naxl.Generated
-        </InterceptorsPreviewNamespaces> 
-    </PropertyGroup>
+        <InterceptorsNamespaces>Naxl.Generated;Microsoft.Extensions.Validation.Generated</InterceptorsNamespaces>
 
+    </PropertyGroup>
+    <PropertyGroup>
+        <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+        <CompilerGeneratedFilesOutputPath>obj/Generated</CompilerGeneratedFilesOutputPath>
+    </PropertyGroup>
     <ItemGroup>
       <ProjectReference Include="..\naxl.core\naxl.core.csproj" />
         <ProjectReference Include="..\Naxl.Generator\Naxl.Generator.csproj"

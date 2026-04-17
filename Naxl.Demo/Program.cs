@@ -1,15 +1,24 @@
 ﻿using Naxl.Core;
-
+namespace Naxl.Generated;
 internal class Program
 {
+    public static Fetch<PokemonDto>  pokemon(string name) =>
+        Fetch.Request(new GetPokemon(name));
+
+    public static Fetch<BerryDto> berry(string name) =>
+        Fetch.Request(new GetBerry(name));
+
+
+    [Optimize]
+    public static Fetch<string> MyProgram(string pokeA) =>
+        from a in Fetch.Request(new GetPokemon(pokeA))
+        from b in a.Species
+        from cheri in Fetch.Request(new GetBerry("cheri"))
+        select $"pokemons {a.Name} evolves from {b.EvolvesFrom}; berry {cheri.Name} has size {cheri.Size}";
     public static async Task Main(string[] args)
     {
          var x = default(Tuple<string, string>);
-        Fetch<PokemonDto> pokemon(string name) =>
-            Fetch.Request(new GetPokemon(name));
-
-        Fetch<BerryDto> berry(string name) =>
-            Fetch.Request(new GetBerry(name));
+       
 
         var pokeA = "pikachu";
         var pokeB = "snorlax";
@@ -58,7 +67,7 @@ internal class Program
         //     berry("cheri"),
         //     (p, b) => $"{p.Name} weighs {p.Weight}; berry {b.Name} has size {b.Size}");
 
-        var result = await Runner.Execute(run, new RequestHandler());
+        var result = await Runner.Execute(MyProgram(pokeA), new RequestHandler());
         Console.WriteLine(result);
     }
 }

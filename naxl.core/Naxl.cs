@@ -1,5 +1,6 @@
 ﻿namespace Naxl.Core;
 
+public class OptimizeAttribute : Attribute;
 public static class Naxl
 {
     public static Fetch<T> Do<T>(Func<Fetch<T>> expr) => expr();
@@ -43,7 +44,6 @@ public delegate FetchStep<Res> Fetch<Res>(Runtime runtime);
 // public sealed record Blocked<Req, Res>(Req Request, Action<Res> Continuation);
 // public sealed record Done<Req, Res>(Res Value);
 // public union FetchStep<Req,Res>(Blocked<Req,Res>, Done<Req,Res>);
-public class OptimizeAttribute : Attribute;
 public static class Fetch
 {
     public static Fetch<T> Request<T>(IRequest<T> req) =>
