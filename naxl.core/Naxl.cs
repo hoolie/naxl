@@ -1,17 +1,21 @@
-﻿namespace Naxl.Core;
+﻿using System.Collections.Immutable;
+
+namespace Naxl.Core;
 
 public class OptimizeAttribute : Attribute;
+
 public static class Naxl
 {
     public static Fetch<T> Do<T>(Func<Fetch<T>> expr) => expr();
 }
+
 public interface IRuntime
 {
     void Add(IRequest key, object value);
     Option<object> TryGetResult(IRequest key);
 }
 
-public class Runtime : IRuntime 
+public class Runtime : IRuntime
 {
     private readonly Dictionary<IRequest, object> _dict = new();
 
@@ -22,6 +26,7 @@ public class Runtime : IRuntime
             ? new Some<object>(value)
             : new None<object>();
 }
+
 public interface IRequest<out TResponse> : IRequest
 {
 }
@@ -36,11 +41,12 @@ public abstract record FetchStep<Res>;
 
 public sealed record Blocked<Res>(
     IReadOnlyList<IRequest> Requests,
-    Continuation< Res> Continuation) : FetchStep<Res>;
+    Continuation<Res> Continuation) : FetchStep<Res>;
 
 public sealed record Done<Res>(Res Value) : FetchStep<Res>;
 
 public delegate FetchStep<Res> Fetch<Res>(Runtime runtime);
+
 // public sealed record Blocked<Req, Res>(Req Request, Action<Res> Continuation);
 // public sealed record Done<Req, Res>(Res Value);
 // public union FetchStep<Req,Res>(Blocked<Req,Res>, Done<Req,Res>);
@@ -55,14 +61,14 @@ public static class Fetch
                 () => runtime.TryGetResult<T>(req) switch
                 {
                     Some<T> some => new Done<T>(
-                        some.Value), 
+                        some.Value),
                     _ => throw new ArgumentOutOfRangeException()
                 }),
-                
-                _ => throw new ArgumentOutOfRangeException()
+
+            _ => throw new ArgumentOutOfRangeException()
         };
 
-   
+    public static Fetch<T> Done<T>(T val) => runtime => new Done<T>(val);
 }
 
 public static class FetchExt
@@ -81,16 +87,28 @@ public static class FetchExt
 
     extension<A>(Fetch<A> a)
     {
-
         public Fetch<B> Map<B>(Func<A, B> f) => runtime => a(runtime).Map(f);
-        public Fetch<B> Bind<B>(Func<A, Fetch<B>> f) => runtime => a(runtime).Bind(step =>  f(step)(runtime));
-        public Fetch<C> Zip<B,C>(Fetch<B> b, Func<A, B, C> f) => runtime =>  a(runtime).Zip(b(runtime), f);
+        public Fetch<B> Bind<B>(Func<A, Fetch<B>> f) => runtime => a(runtime).Bind(step => f(step)(runtime));
+        public Fetch<C> Zip<B, C>(Fetch<B> b, Func<A, B, C> f) => runtime => a(runtime).Zip(b(runtime), f);
 
         public Fetch<B> Select<B>(Func<A, B> f) => runtime => a(runtime).Map(f);
+
         public Fetch<C> SelectMany<B, C>(Func<A, Fetch<B>> bind, Func<A, B, C> merge) =>
             a.Bind(_a => bind(_a).Map(_b => merge(_a, _b)));
-
     }
+
+
+    extension<TIn>(IEnumerable<TIn> source)
+
+    {
+        public Fetch<IReadOnlyList<TOut>> Traverse<TOut>(
+            Func<TIn, Fetch<TOut>> f)
+            => source.Select(f)
+                .Aggregate(Fetch.Done(ImmutableList<TOut>.Empty),
+                    (agg, curr) => agg.Zip(curr, (lst, r) => lst.Add(r)))
+                .Map(lst => (IReadOnlyList<TOut>)lst);
+    }
+
     extension<A>(FetchStep<A> a)
     {
         public FetchStep<B> Map<B>(Func<A, B> f) =>
@@ -101,18 +119,18 @@ public static class FetchExt
                 Done<A>(var value) => new Done<B>(f(value)),
                 _ => throw new ArgumentOutOfRangeException(nameof(a))
             };
-    
+
         public FetchStep<B> Bind<B>(Func<A, FetchStep<B>> f) =>
             a switch
             {
                 Blocked<A>(var reqs, var cont) =>
                     new Blocked<B>(
                         reqs,
-                        ()=> cont().Bind(f)),
+                        () => cont().Bind(f)),
                 Done<A>(var value) => f(value),
                 _ => throw new ArgumentOutOfRangeException(nameof(a))
             };
-    
+
         public FetchStep<C> Zip<B, C>(FetchStep<B> b, Func<A, B, C> f) =>
             (a, b) switch
             {
@@ -121,7 +139,7 @@ public static class FetchExt
                     new Blocked<C>(
                         reqs,
                         () => cont().Map(_a => f(_a, _b))),
-    
+
                 (Done<A>(var _a), Blocked<B>(var reqs, var cont)) =>
                     new Blocked<C>(
                         reqs,
@@ -146,7 +164,6 @@ public static class FetchExt
     //     };
 }
 
-
 public interface IRequestBatchHandler
 {
     Task ExecuteBatchAsync(
@@ -154,9 +171,9 @@ public interface IRequestBatchHandler
         IRuntime runtime,
         CancellationToken cancellationToken = default);
 }
+
 public static class Runner
 {
-
     public static async Task<Res> Execute<Res>(
         Fetch<Res> program,
         IRequestBatchHandler handler,
@@ -166,7 +183,6 @@ public static class Runner
         var runtime = new Runtime();
         var step = program(runtime);
         while (true)
-        {
             switch (step)
             {
                 case Done<Res>(var value):
@@ -176,26 +192,26 @@ public static class Runner
 
 
                     var missingRequests =
-                        requests.Where(req => runtime.TryGetResult(req) is None<object>)
+                        requests.Distinct()
+                            .Where(req => runtime.TryGetResult(req) is None<object>)
                             .ToArray();
                     await handler.ExecuteBatchAsync(missingRequests, runtime, cancellationToken);
-                    
+
                     step = continuation();
                     break;
 
                 default:
                     throw new ArgumentOutOfRangeException(nameof(step));
             }
-        }
     }
-    public static async Task<Res> Execute<Res,T>(
+
+    public static async Task<Res> Execute<Res, T>(
         Fetch<Res> program,
-        Func<IRequest<T>, Task<T>> fetch) 
+        Func<IRequest<T>, Task<T>> fetch)
     {
         var runtime = new Runtime();
         var step = program(runtime);
         while (true)
-        {
             switch (step)
             {
                 case Done<Res>(var value):
@@ -208,13 +224,12 @@ public static class Runner
                         requests.Where(req => runtime.TryGetResult(req) is None<T>)
                             .Select(req => fetch((IRequest<T>)req).Then(resp => runtime.Add(req, resp)));
                     await Task.WhenAll(results);
-                    
+
                     step = continuation();
                     break;
 
                 default:
                     throw new ArgumentOutOfRangeException(nameof(step));
             }
-        }
     }
 }

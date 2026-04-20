@@ -6,9 +6,9 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 namespace Naxl.Generator;
+
 internal static partial class Plan
 {
-    
     public static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) Render(PlanModel plan) =>
         plan switch
         {
@@ -24,6 +24,7 @@ internal static partial class Plan
             ZipPlan zipPlan => RenderZip(zipPlan),
             _ => throw new ArgumentOutOfRangeException(nameof(plan))
         };
+
     private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderBind(BindPlan bindPlan)
     {
         var (inputSyntax, inputScope) = Render(bindPlan.Input);
@@ -100,7 +101,7 @@ internal static partial class Plan
         return (bindCall, resultScope);
     }
 
-        
+
     private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderMap(MapPlan mapPlan)
     {
         var (inputSyntax, inputScope) = Render(mapPlan.Input);
@@ -139,7 +140,7 @@ internal static partial class Plan
         if (mapPlan.MapNode is LetDependency letClause) resultScope[letClause.BoundName] = letClause.BoundName;
         return (mapCall, new Dictionary<string, string>(resultScope));
     }
-    
+
     private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderZip(ZipPlan zipPlan)
     {
         var (leftSyntax, leftScope) = Render(zipPlan.Left);
@@ -169,13 +170,15 @@ internal static partial class Plan
 
         var members = new List<AnonymousObjectMemberDeclaratorSyntax>();
 
+        // keep everything from the left side
         foreach (var kvp in leftLambdaScope)
             members.Add(
                 AnonymousObjectMemberDeclarator(
                     NameEquals(IdentifierName(kvp.Key)),
                     ParseExpression(kvp.Value)));
 
-        foreach (var kvp in rightLambdaScope)
+        // only add names from the right side that are not already present
+        foreach (var kvp in rightLambdaScope.Where(kvp => !leftScope.ContainsKey(kvp.Key)))
             members.Add(
                 AnonymousObjectMemberDeclarator(
                     NameEquals(IdentifierName(kvp.Key)),
@@ -207,15 +210,15 @@ internal static partial class Plan
                             Argument(zipLambda)
                         ])));
 
-        var resultScope = new Dictionary<string, string>();
-        foreach (var key in leftScope.Keys)
-            resultScope[key] = key;
+        var resultScope = new Dictionary<string, string>(leftScope);
 
         foreach (var key in rightScope.Keys)
-            resultScope[key] = key;
+            if (!resultScope.ContainsKey(key))
+                resultScope[key] = key;
 
         return (zipCall, resultScope);
     }
+
     private static ExpressionSyntax Rewrite(ExpressionSyntax syntax, Dictionary<string, string> scope)
     {
         var rewriter = new NameSubstitutionRewriter(scope);
@@ -233,5 +236,3 @@ internal static partial class Plan
             _ => ParenthesizedExpression(syntax)
         };
 }
-
-

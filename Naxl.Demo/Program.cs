@@ -1,4 +1,5 @@
-﻿using Naxl.Core;
+﻿using System.Diagnostics;
+using Naxl.Core;
 namespace Naxl.Generated;
 internal class Program
 {
@@ -12,9 +13,10 @@ internal class Program
     [Optimize]
     public static Fetch<string> MyProgram(string pokeA) =>
         from a in Fetch.Request(new GetPokemon(pokeA))
-        from b in a.Species
+        from b in Fetch.Request(new GetSpecies(a.Name))
+        from c in Fetch.Request(new GetEvolutionChain(b))
         from cheri in Fetch.Request(new GetBerry("cheri"))
-        select $"pokemons {a.Name} evolves from {b.EvolvesFrom}; berry {cheri.Name} has size {cheri.Size}";
+        select $"pokemons {a.Name} evolves from {c.Chain.EvolvesTo.First()}; berry {cheri.Name} has size {cheri.Size}";
     public static async Task Main(string[] args)
     {
          var x = default(Tuple<string, string>);
@@ -30,10 +32,10 @@ internal class Program
         //     from cheri in berry("cheri")
         //     select $"pokemons weighs {totalWeight}; berry {cheri.Name} has size {cheri.Size}"
         // );
-        var program =
-                pokemon(pokeA).Zip(pokemon(pokeB), (a, b) => a.Weight + b.Weight).Zip(berry("cheri"),
-                    (totalWeight, cheri) => $"pokemons weighs {totalWeight}; berry {cheri.Name} has size {cheri.Size}")
-            ;
+        // var program =
+        //         pokemon(pokeA).Zip(pokemon(pokeB), (a, b) => a.Weight + b.Weight).Zip(berry("cheri"),
+        //             (totalWeight, cheri) => $"pokemons weighs {totalWeight}; berry {cheri.Name} has size {cheri.Size}")
+        //     ;
         // var program2 = Naxl.Core.Naxl.Do(() => 
         //     from a in pokemon(pokeA)
         //     from b in a.Species
@@ -42,32 +44,35 @@ internal class Program
         // );
 
 
-        var program2 =
-            pokemon(pokeA)
-                .Bind(a => a.Species
-                    .Zip(berry("cheri"),
-                        (b, cheri) =>
-                            $"pokemons {a.Name} evolves from {b.EvolvesFrom}; berry {cheri.Name} has size {cheri.Size}"));
+        // var program2 =
+        //     pokemon(pokeA)
+        //         .Bind(a => a.Species
+        //             .Zip(berry("cheri"),
+        //                 (b, cheri) =>
+        //                     $"pokemons {a.Name} evolves from {b.EvolvesFrom}; berry {cheri.Name} has size {cheri.Size}"));
         ;
         // var program2 =
         //     berry("cheri").Zip(pokemon(pokeA).Bind (a => a.Species.Map(b => (a,b))), (cheri,tpl) => 
         //        $"pokemons {tpl.a.Name} evolves from {tpl.b.EvolvesFrom}; berry {cheri.Name} has size {cheri.Size}");
         // ;
 
-        var run = 
-
-                berry("cheri")
-                    .Zip(pokemon("pikachu")
-                        .Bind(a=>a.Species
-                            .Map(b=>new{a,b})),(cheri,right)=>new{cheri,right.a,right.b}).Map(ctx=>$"pokemons {ctx.a.Name} evolves from {ctx.b.EvolvesFrom}; berry {ctx.cheri.Name} has size {ctx.cheri.Size}"
-                    )
-                ;
+        // var run = 
+        //
+        //         berry("cheri")
+        //             .Zip(pokemon("pikachu")
+        //                 .Bind(a=>a.Species
+        //                     .Map(b=>new{a,b})),(cheri,right)=>new{cheri,right.a,right.b}).Map(ctx=>$"pokemons {ctx.a.Name} evolves from {ctx.b.EvolvesFrom}; berry {ctx.cheri.Name} has size {ctx.cheri.Size}"
+        //             )
+        //         ;
 
         // pokemon("pikachu").Zip(
         //     berry("cheri"),
         //     (p, b) => $"{p.Name} weighs {p.Weight}; berry {b.Name} has size {b.Size}");
+        var sw = Stopwatch.StartNew();
+        var result = await Runner.Execute(Demo.GetReport(pokeA), new RequestHandler());
+        sw.Stop();
+        Console.WriteLine(PokemonReport.Format(result));
 
-        var result = await Runner.Execute(MyProgram(pokeA), new RequestHandler());
-        Console.WriteLine(result);
+        Console.WriteLine($"Fetched in {sw.ElapsedMilliseconds} ms");
     }
 }

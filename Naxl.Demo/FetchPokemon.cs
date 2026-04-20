@@ -33,6 +33,12 @@ public class RequestHandler : IRequestBatchHandler
             GetPokemon getPokemon => PokeApi.FetchPokemon(getPokemon.Name).Then(object (x) => x ),
             GetBerry getBerry => PokeApi.FetchBerry(getBerry.Name).Then(object (x) => x ),
             GetSpecies species => PokeApi.FetchSpecies(species.Url).Then(object (x) => x ),
+            Naxl.Generated.GetAbility getAbility => PokeApiDemo.FetchAbility(getAbility.Name).Then(object (x) => x ),
+            Naxl.Generated.GetSpecies getSpecies => PokeApiDemo.FetchSpecies(getSpecies.Name).Then(object (x) => x ),
+            Naxl.Generated.GetPokemon getPokemon => PokeApiDemo.FetchPokemon(getPokemon.Name).Then(object (x) => x ),
+            Naxl.Generated.GetEvolutionChain getEvolutionChain => PokeApiDemo.FetchEvolutionChain(getEvolutionChain.dto).Then(object (x) => x ),
+            Naxl.Generated.GetTypeInfo getTypeInfo => PokeApiDemo.FetchTypeInfo(getTypeInfo.Name).Then(object (x) => x ),
+            
             _ => throw new ArgumentOutOfRangeException(nameof(req))
         })).Then(res =>
         {
