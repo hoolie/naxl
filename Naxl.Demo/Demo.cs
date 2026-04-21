@@ -1,6 +1,6 @@
+using System.Collections.Generic;
 using System.Text.Json.Serialization;
 using Naxl.Core;
-using Naxl.Generated;
 
 namespace Naxl.Demo;
 

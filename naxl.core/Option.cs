@@ -1,3 +1,5 @@
+using System;
+
 namespace Naxl.Core;
 
 public abstract record Option<T>
