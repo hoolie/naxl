@@ -1,4 +1,4 @@
-namespace Naxl.Generated;
+namespace Naxl.Demo;
 
 public sealed record PokemonReportModel(
     string Name,
@@ -35,7 +35,7 @@ public sealed record TypeMatchupReport(
 public static class PokemonReport
 {
     public static PokemonReportModel BuildReport(
-        PokemonDto pokemon,
+        Naxl.Demo.PokemonDto pokemon,
         PokemonSpeciesDto species,
         EvolutionChainDto evolutionChain,
         IReadOnlyList<AbilityDto> abilityDtos,

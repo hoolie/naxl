@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
+using Naxl.Demo;
 using Naxl.Generated;
 
 public static class PokeApiDemo
@@ -23,8 +24,8 @@ public static class PokeApiDemo
     public static Task<PokemonSpeciesDto> FetchSpecies(string getSpeciesName) =>
         GetJson<PokemonSpeciesDto>($"pokemon-species/{NormalizeSegment(getSpeciesName)}");
 
-    public static Task<Naxl.Generated.PokemonDto> FetchPokemon(string getPokemonName) =>
-        GetJson<Naxl.Generated.PokemonDto>($"pokemon/{NormalizeSegment(getPokemonName)}");
+    public static Task<Naxl.Demo.PokemonDto> FetchPokemon(string getPokemonName) =>
+        GetJson<Naxl.Demo.PokemonDto>($"pokemon/{NormalizeSegment(getPokemonName)}");
 
     public static async Task<EvolutionChainDto> FetchEvolutionChain(PokemonSpeciesDto dto)
     {

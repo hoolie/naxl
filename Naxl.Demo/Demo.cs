@@ -1,7 +1,8 @@
 using System.Text.Json.Serialization;
 using Naxl.Core;
+using Naxl.Generated;
 
-namespace Naxl.Generated;
+namespace Naxl.Demo;
 
 public sealed record NamedApiResourceDto(
     string Name,

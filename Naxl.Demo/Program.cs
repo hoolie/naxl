@@ -1,10 +1,12 @@
 ﻿using System.Diagnostics;
 using Naxl.Core;
+using Naxl.Demo;
+
 namespace Naxl.Generated;
 internal class Program
 {
-    public static Fetch<PokemonDto>  pokemon(string name) =>
-        Fetch.Request(new GetPokemon(name));
+    public static Fetch<Demo.PokemonDto>  pokemon(string name) =>
+        Fetch.Request(new Demo.GetPokemon(name));
 
     public static Fetch<BerryDto> berry(string name) =>
         Fetch.Request(new GetBerry(name));
@@ -12,8 +14,8 @@ internal class Program
 
     [Optimize]
     public static Fetch<string> MyProgram(string pokeA) =>
-        from a in Fetch.Request(new GetPokemon(pokeA))
-        from b in Fetch.Request(new GetSpecies(a.Name))
+        from a in Fetch.Request(new Demo.GetPokemon(pokeA))
+        from b in Fetch.Request(new Demo.GetSpecies(a.Name))
         from c in Fetch.Request(new GetEvolutionChain(b))
         from cheri in Fetch.Request(new GetBerry("cheri"))
         select $"pokemons {a.Name} evolves from {c.Chain.EvolvesTo.First()}; berry {cheri.Name} has size {cheri.Size}";
@@ -69,7 +71,7 @@ internal class Program
         //     berry("cheri"),
         //     (p, b) => $"{p.Name} weighs {p.Weight}; berry {b.Name} has size {b.Size}");
         var sw = Stopwatch.StartNew();
-        var result = await Runner.Execute(Demo.GetReport(pokeA), new RequestHandler());
+        var result = await Runner.Execute(Demo.Demo.GetReport(pokeA), new RequestHandler());
         sw.Stop();
         Console.WriteLine(PokemonReport.Format(result));
 

@@ -6,7 +6,7 @@
         <LangVersion>preview</LangVersion>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
-        <InterceptorsNamespaces>Naxl.Generated;Microsoft.Extensions.Validation.Generated</InterceptorsNamespaces>
+        <InterceptorsNamespaces>Naxl.Demo;Naxl.Generated;Microsoft.Extensions.Validation.Generated</InterceptorsNamespaces>
 
     </PropertyGroup>
     <PropertyGroup>
