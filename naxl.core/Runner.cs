@@ -1,0 +1,82 @@
+namespace Naxl.Core;
+
+/// <summary>
+/// Evaluates fetch programs by repeatedly executing blocked request batches until a final value is produced.
+/// </summary>
+public static class Runner
+{
+    /// <summary>
+    /// Executes a fetch program using a batch handler.
+    /// </summary>
+    /// <typeparam name="Res">The final result type of the program.</typeparam>
+    /// <param name="program">The fetch program to execute.</param>
+    /// <param name="handler">The batch handler responsible for fulfilling blocked requests.</param>
+    /// <param name="cancellationToken">A token used to cancel execution.</param>
+    /// <returns>The final program result.</returns>
+    public static async Task<Res> Execute<Res>(
+        Fetch<Res> program,
+        IRequestBatchHandler handler,
+        CancellationToken cancellationToken = default)
+
+    {
+        var runtime = new InMemoryRuntime();
+        var step = program(runtime);
+        while (true)
+            switch (step)
+            {
+                case Done<Res>(var value):
+                    return value;
+
+                case Blocked<Res>(var requests, var continuation):
+
+
+                    var missingRequests =
+                        requests.Distinct()
+                            .Where(req => runtime.TryGetResult(req) is None<object>)
+                            .ToArray();
+                    await handler.ExecuteBatchAsync(missingRequests, runtime, cancellationToken);
+
+                    step = continuation();
+                    break;
+
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(step));
+            }
+    }
+
+    /// <summary>
+    /// Executes a homogeneous fetch program using a simple request function for one request type.
+    /// </summary>
+    /// <typeparam name="Res">The final result type of the program.</typeparam>
+    /// <typeparam name="T">The response type returned by the request function.</typeparam>
+    /// <param name="program">The fetch program to execute.</param>
+    /// <param name="fetch">The function used to resolve individual requests.</param>
+    /// <returns>The final program result.</returns>
+    public static async Task<Res> Execute<Res, T>(
+        Fetch<Res> program,
+        Func<IRequest<T>, Task<T>> fetch)
+    {
+        var runtime = new InMemoryRuntime();
+        var step = program(runtime);
+        while (true)
+            switch (step)
+            {
+                case Done<Res>(var value):
+                    return value;
+
+                case Blocked<Res>(var requests, var continuation):
+
+
+                    var results =
+                        requests.Where(req => runtime.TryGetResult(req) is None<T>)
+                            .Select(req => fetch((IRequest<T>)req).Then(resp => runtime.Add(req, resp)));
+                    await Task.WhenAll(results);
+
+                    step = continuation();
+                    break;
+
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(step));
+            }
+    }
+}
