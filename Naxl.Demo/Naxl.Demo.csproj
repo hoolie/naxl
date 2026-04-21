@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
         <OutputType>Exe</OutputType>
@@ -6,7 +6,7 @@
         <LangVersion>preview</LangVersion>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
-        <InterceptorsNamespaces>Naxl.Demo;Naxl.Generated;Microsoft.Extensions.Validation.Generated</InterceptorsNamespaces>
+        <InterceptorsNamespaces>$(InterceptorsNamespaces);Naxl.Demo;Naxl.Generated;Naxl.Core;Microsoft.Extensions.Validation.Generated;System.Runtime.CompilerServices</InterceptorsNamespaces>
 
     </PropertyGroup>
     <PropertyGroup>
