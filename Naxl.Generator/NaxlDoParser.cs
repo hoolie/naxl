@@ -7,22 +7,17 @@ namespace Naxl.Generator;
 
 internal static class NaxlDoParser
 {
-    public static NaxlDoInvocationModel? Parse(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
+    public static NaxlDoInvocationModel? TryParse(GeneratorSyntaxContext context)
     {
+        var invocation = (InvocationExpressionSyntax)context.Node;
+
         if (invocation.Expression is not MemberAccessExpressionSyntax memberAccess)
             return null;
 
         if (memberAccess.Name.Identifier.Text != "Do")
             return null;
 
-        var doSymbol = semanticModel.GetSymbolInfo(memberAccess).Symbol as IMethodSymbol;
-        if (doSymbol is null)
-            return null;
-
-        if (!IsNaxlDoMethod(doSymbol))
-            return null;
-
-        if (invocation.ArgumentList.Arguments.Count == 0)
+        if (!IsNaxlDoMethod(memberAccess, context.SemanticModel))
             return null;
 
         var args = invocation.ArgumentList.Arguments;
@@ -50,12 +45,16 @@ internal static class NaxlDoParser
         if (parsedQuery is null)
             return null;
 
-        var dependencies = Generator.Parse.FromQuerySyntaxClauses(parsedQuery, semanticModel);
+        var dependencies = Generator.Parse.FromQuerySyntaxClauses(parsedQuery, context.SemanticModel);
         if (dependencies is null)
             return null;
 
-        var containingType = semanticModel.GetSymbolInfo(invocation).Symbol?.ContainingType;
-        var location = semanticModel.GetInterceptableLocation(invocation);
+        var doSymbol = context.SemanticModel.GetSymbolInfo(memberAccess).Symbol as IMethodSymbol;
+        if (doSymbol is null)
+            return null;
+
+        var containingType = GetContainingType(invocation, context.SemanticModel);
+        var location = context.SemanticModel.GetInterceptableLocation(invocation);
 
         return new NaxlDoInvocationModel(
             Invocation: invocation,
@@ -63,18 +62,44 @@ internal static class NaxlDoParser
             Lambda: lambdaArg,
             QueryExpression: queryExpr,
             Dependencies: dependencies.ToArray(),
-            ContainingType: containingType!,
+            ContainingType: containingType,
             InterceptableLocation: location,
             SyntaxTree: invocation.SyntaxTree);
     }
 
-    private static bool IsNaxlDoMethod(IMethodSymbol symbol)
+    private static bool IsNaxlDoMethod(MemberAccessExpressionSyntax memberAccess, SemanticModel semanticModel)
     {
-        if (symbol.ContainingType.Name != "Naxl")
+        if (memberAccess.Expression is not MemberAccessExpressionSyntax containing)
             return false;
-        if (symbol.ContainingType.ContainingNamespace?.Name != "Core")
+
+        if (containing.Name.Identifier.Text != "Naxl")
             return false;
+
+        if (containing.Expression is not MemberAccessExpressionSyntax ns)
+            return false;
+
+        if (ns.Name.Identifier.Text != "Core")
+            return false;
+
         return true;
+    }
+
+    private static ITypeSymbol GetContainingType(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
+    {
+        var current = invocation.Parent;
+        while (current is not null)
+        {
+            if (current is TypeDeclarationSyntax typeDecl)
+            {
+                var symbol = semanticModel.GetDeclaredSymbol(typeDecl);
+                if (symbol is ITypeSymbol typeSymbol)
+                    return typeSymbol;
+            }
+            current = current.Parent;
+        }
+
+        var invocationSymbol = semanticModel.GetSymbolInfo(invocation).Symbol;
+        return invocationSymbol?.ContainingType ?? (ITypeSymbol)semanticModel.Compilation.GlobalNamespace;
     }
 }
 
