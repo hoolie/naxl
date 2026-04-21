@@ -17,5 +17,6 @@ public static class Naxl
     /// <typeparam name="T">The final result type produced by the fetch program.</typeparam>
     /// <param name="expr">A thunk that builds the fetch program.</param>
     /// <returns>The fetch program returned by <paramref name="expr"/>.</returns>
-    public static Fetch<T> Do<T>(Func<Fetch<T>> expr) => expr();
+    public static Func<Fetch<T>> Do<T>(Func<Fetch<T>> expr) => expr;
+    public static Fetch<TOut> Do<T1,TOut>(T1 arg1,Func<T1,Fetch<TOut>> expr) => expr(arg1);
 }

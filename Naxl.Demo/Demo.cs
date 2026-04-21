@@ -97,16 +97,14 @@ public sealed record GetTypeInfo(string Name) : IRequest<TypeDto>;
 
 public sealed record GetEvolutionChain(PokemonSpeciesDto dto) : IRequest<EvolutionChainDto>;
 
-public static class Demo
+public static partial class Demo
 {
-    [Optimize]
-    public static Fetch<PokemonReportModel> GetReport(string name) =>
+    public static Fetch<PokemonReportModel> GetReport(string name) => Naxl.Core.Naxl.Do(name, name => 
         from pokemon in Fetch.Request(new GetPokemon(name))
         from species in Fetch.Request(new GetSpecies(name))
         from abilities in pokemon.Abilities.Traverse(a => Fetch.Request(new GetAbility(a.Ability.Name)))
         from types in pokemon.Types.Traverse(t => Fetch.Request(new GetTypeInfo(t.Type.Name)))
         from chain in Fetch.Request(new GetEvolutionChain(species))
-        select PokemonReport.BuildReport(pokemon, species, chain, abilities, types);
-
-
+        select PokemonReport.BuildReport(pokemon, species, chain, abilities, types))
+        ;
 }
