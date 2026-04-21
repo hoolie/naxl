@@ -33,5 +33,8 @@ That makes it possible to write code in a direct style while still preserving op
 
 - [x] fetch variables from external scope 
 - [x] create interceptor
-- [] parallelize continuations
-- [] cleanup code
+- [x] parallelize continuations
+- [ ] Add code as partial to keep context access
+- [ ] Replace Optimize Marker with `Haxl.Do(_expression_)` 
+- [ ] cleanup code
+- [ ] 
