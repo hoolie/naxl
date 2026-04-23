@@ -21,7 +21,13 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(naxlDoInvocations, static (spc, invocation) =>
         {
-            var optimizedDependencies = ClauseDependencies.Optimize(invocation.Dependencies);
+            if (invocation is null) 
+                return;
+            if (invocation.ContainingType is null || invocation.Dependencies is null)
+                throw new InvalidOperationException("Required invocation data is missing");
+
+            var dependencies = invocation.Dependencies;
+            var optimizedDependencies = ClauseDependencies.Optimize(dependencies!);
             var plan = Plan.Build(optimizedDependencies, [], new Empty());
 
             var (syntaxTree, _) = Plan.Render(plan);
@@ -39,17 +45,23 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
     private static string GetMethodName(NaxlDoInvocationModel invocation)
     {
         var parent = invocation.Invocation.Parent;
-        if (parent is MemberAccessExpressionSyntax memberAccess)
-            return memberAccess.Name.Identifier.Text;
-
-        if (parent is InvocationExpressionSyntax outerInvocation)
+        switch (parent)
         {
-            var outerMember = outerInvocation.Expression as MemberAccessExpressionSyntax;
-            if (outerMember is not null)
+            case MemberAccessExpressionSyntax memberAccess:
+                return memberAccess.Name.Identifier.Text;
+            case InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax outerMember }:
                 return outerMember.Name.Identifier.Text;
         }
 
-        throw new InvalidProgramException("case0");
+        var current = invocation.Invocation.Parent;
+        while (current is not null)
+        {
+            if (current is MethodDeclarationSyntax methodDecl)
+                return methodDecl.Identifier.Text;
+            current = current.Parent;
+        }
+
+        throw new InvalidOperationException("Unable to determine method name");
     }
 
     private static string RenderPartialMethodAndInterceptor(
@@ -112,7 +124,7 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
                 .AppendLine(")]");
         }
 
-        var lambdaParamType = GetLambdaParameterType(invocation.Lambda);
+        var lambdaParamType = GetLambdaParameterType(invocation.Lambda, invocation);
         var parameters = GetLambdaParameters(invocation.Lambda);
         var interceptorParams = $"{parameters}, Func<{lambdaParamType}, {returnType}> _expr";
 
@@ -133,7 +145,7 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
 
     private static string GetReturnType(NaxlDoInvocationModel invocation)
     {
-        var methodDecl = invocation.Invocation?.Parent?.Parent as MethodDeclarationSyntax;
+        var methodDecl = invocation.Invocation.Parent?.Parent as MethodDeclarationSyntax;
         if (methodDecl?.ReturnType is { } returnType)
         {
             return returnType.ToString();
@@ -141,19 +153,22 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
 
         var doSymbol = invocation.DoSymbol;
 
-        if (doSymbol.TypeParameters.Length >= 2)
+        // todo use pattern matching
+        switch (doSymbol.TypeParameters.Length)
         {
-            var resultTypeParam = doSymbol.TypeParameters[doSymbol.TypeParameters.Length - 1];
-            return $"Fetch<{resultTypeParam.Name}>";
+            case >= 2:
+            {
+                var resultTypeParam = doSymbol.TypeParameters[doSymbol.TypeParameters.Length - 1];
+                return $"Fetch<{resultTypeParam.Name}>";
+            }
+            case 1:
+            {
+                var typeParam = doSymbol.TypeParameters[0];
+                return $"Fetch<{typeParam.Name}>";
+            }
+            default:
+                return "Fetch<object>";
         }
-
-        if (doSymbol.TypeParameters.Length == 1)
-        {
-            var typeParam = doSymbol.TypeParameters[0];
-            return $"Fetch<{typeParam.Name}>";
-        }
-
-        return "Fetch<object>";
     }
 
     private static string GetLambdaParameters(LambdaExpressionSyntax lambda)
@@ -176,16 +191,16 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
         if (parameters.Count == 0)
             return "";
 
-        return string.Join(", ", parameters.Select(p => $"{p.Type.ToString()} {p.Identifier.Text}"));
+        return string.Join(", ", parameters.Select(p => $"{(p.Type?.ToString() ?? "string")} {p.Identifier.Text}"));
     }
 
-    private static string GetLambdaParameterType(LambdaExpressionSyntax lambda)
+    private static string GetLambdaParameterType(LambdaExpressionSyntax lambda, NaxlDoInvocationModel invocation)
     {
         if (lambda is SimpleLambdaExpressionSyntax simple)
         {
             if (simple.Parameter.Type is { } type)
                 return type.ToString();
-            throw new InvalidProgramException("case1");
+            return InferTypeFromFirstArgument(invocation);
         }
 
         if (lambda is ParenthesizedLambdaExpressionSyntax parenthesized)
@@ -193,7 +208,22 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
             var parameters = parenthesized.ParameterList.Parameters;
             if (parameters.Count > 0 && parameters[0].Type is { } type)
                 return type.ToString();
+            if (parameters.Count > 0)
+                return InferTypeFromFirstArgument(invocation);
         }
-        throw new InvalidProgramException("case2");
+        throw new InvalidOperationException("Lambda parameter type not specified");
+    }
+
+    private static string InferTypeFromFirstArgument(NaxlDoInvocationModel invocation)
+    {
+        var args = invocation.Invocation.ArgumentList.Arguments;
+        if (args.Count >= 1)
+        {
+            var firstArg = args[0];
+            var firstArgType = invocation.SemanticModel.GetTypeInfo(firstArg.Expression).Type;
+            if (firstArgType is { })
+                return firstArgType.ToString();
+        }
+        throw new InvalidOperationException("Cannot infer lambda parameter type from arguments");
     }
 }

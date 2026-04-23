@@ -60,11 +60,10 @@ internal static class NaxlDoParser
             Invocation: invocation,
             DoSymbol: doSymbol,
             Lambda: lambdaArg,
-            QueryExpression: queryExpr,
             Dependencies: dependencies.ToArray(),
             ContainingType: containingType,
             InterceptableLocation: location,
-            SyntaxTree: invocation.SyntaxTree);
+            SemanticModel: context.SemanticModel);
     }
 
     private static bool IsNaxlDoMethod(MemberAccessExpressionSyntax memberAccess, SemanticModel semanticModel)
@@ -107,8 +106,7 @@ internal sealed record NaxlDoInvocationModel(
     InvocationExpressionSyntax Invocation,
     IMethodSymbol DoSymbol,
     LambdaExpressionSyntax Lambda,
-    QueryExpressionSyntax QueryExpression,
     ClauseDependencyModel[] Dependencies,
     ITypeSymbol ContainingType,
     InterceptableLocation? InterceptableLocation,
-    SyntaxTree SyntaxTree);
+    SemanticModel SemanticModel);
