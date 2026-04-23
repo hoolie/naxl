@@ -1,3 +1,5 @@
+using System;
+
 namespace Naxl.Core;
 
 /// <summary>
@@ -11,8 +13,6 @@ public abstract record FetchStep<Res>;
 /// A fetch step that cannot continue until the listed requests have been executed.
 /// </summary>
 /// <typeparam name="Res">The eventual result type once the continuation finishes.</typeparam>
-/// <param name="Requests">The requests required to make progress.</param>
-/// <param name="Continuation">The suspended remainder of the computation.</param>
 public sealed record Blocked<Res>(
     IReadOnlyList<IRequest> Requests,
     Continuation<Res> Continuation) : FetchStep<Res>;
@@ -20,79 +20,70 @@ public sealed record Blocked<Res>(
 /// <summary>
 /// A completed fetch step.
 /// </summary>
-/// <typeparam name="Res">The result type.</typeparam>
-/// <param name="Value">The completed value.</param>
 public sealed record Done<Res>(Res Value) : FetchStep<Res>;
 
-/// <summary>
-/// Extension methods for tasks, runtimes, fetch programs, sequences of inputs, and fetch steps.
-/// </summary>
 public static class FetchStep
 {
+    /// <summary>
+    /// Maps the completed value of a fetch step while preserving blocked structure.
+    /// </summary>
+    /// <typeparam name="A">The source result type.</typeparam>
+    /// <typeparam name="B">The mapped result type.</typeparam>
+    /// <param name="a">The source fetch step.</param>
+    /// <param name="f">The mapping function.</param>
+    /// <returns>The mapped fetch step.</returns>
+    public static FetchStep<B> Map<A, B>(this FetchStep<A> a, Func<A, B> f) =>
+        a switch
+        {
+            Blocked<A> blocked =>
+                new Blocked<B>(blocked.Requests, () => blocked.Continuation().Map(f)),
+            Done<A>(var value) => new Done<B>(f(value)),
+            _ => throw new ArgumentOutOfRangeException(nameof(a))
+        };
 
-    extension<A>(FetchStep<A> a)
-    {
-        /// <summary>
-        /// Maps the completed value of a fetch step while preserving blocked structure.
-        /// </summary>
-        /// <typeparam name="B">The mapped result type.</typeparam>
-        /// <param name="f">The mapping function.</param>
-        /// <returns>The mapped fetch step.</returns>
-        public FetchStep<B> Map<B>(Func<A, B> f) =>
-            a switch
-            {
-                Blocked<A> blocked =>
-                    new Blocked<B>(blocked.Requests, () => blocked.Continuation().Map(f)),
-                Done<A>(var value) => new Done<B>(f(value)),
-                _ => throw new ArgumentOutOfRangeException(nameof(a))
-            };
+    /// <summary>
+    /// Sequentially composes fetch steps.
+    /// If the current step is blocked, the continuation remains deferred.
+    /// </summary>
+    /// <typeparam name="A">The source result type.</typeparam>
+    /// <typeparam name="B">The result type of the bound step.</typeparam>
+    /// <param name="a">The source fetch step.</param>
+    /// <param name="f">The continuation to invoke after completion.</param>
+    /// <returns>The composed step.</returns>
+    public static FetchStep<B> Bind<A, B>(this FetchStep<A> a, Func<A, FetchStep<B>> f) =>
+        a switch
+        {
+            Blocked<A>(var reqs, var cont) =>
+                new Blocked<B>(reqs, () => cont().Bind(f)),
+            Done<A>(var value) => f(value),
+            _ => throw new ArgumentOutOfRangeException(nameof(a))
+        };
 
-        /// <summary>
-        /// Sequentially composes fetch steps.
-        /// If the current step is blocked, the continuation remains deferred.
-        /// </summary>
-        /// <typeparam name="B">The result type of the bound step.</typeparam>
-        /// <param name="f">The continuation to invoke after completion.</param>
-        /// <returns>The composed step.</returns>
-        public FetchStep<B> Bind<B>(Func<A, FetchStep<B>> f) =>
-            a switch
-            {
-                Blocked<A>(var reqs, var cont) =>
-                    new Blocked<B>(
-                        reqs,
-                        () => cont().Bind(f)),
-                Done<A>(var value) => f(value),
-                _ => throw new ArgumentOutOfRangeException(nameof(a))
-            };
+    /// <summary>
+    /// Combines two fetch steps applicatively.
+    /// When either side is blocked, the resulting step remains blocked until both sides can complete.
+    /// </summary>
+    /// <typeparam name="A">The result type of the first step.</typeparam>
+    /// <typeparam name="B">The result type of the second step.</typeparam>
+    /// <typeparam name="C">The combined result type.</typeparam>
+    /// <param name="a">The first fetch step.</param>
+    /// <param name="b">The second fetch step.</param>
+    /// <param name="f">The function that combines both completed values.</param>
+    /// <returns>The combined fetch step.</returns>
+    public static FetchStep<C> Zip<A, B, C>(this FetchStep<A> a, FetchStep<B> b, Func<A, B, C> f) =>
+        (a, b) switch
+        {
+            (Done<A>(var _a), Done<B>(var _b)) => new Done<C>(f(_a, _b)),
+            (Blocked<A>(var reqs, var cont), Done<B>(var _b)) =>
+                new Blocked<C>(reqs, () => cont().Map(_a => f(_a, _b))),
 
-        /// <summary>
-        /// Combines two fetch steps applicatively.
-        /// When either side is blocked, the resulting step remains blocked until both sides can complete.
-        /// </summary>
-        /// <typeparam name="B">The result type of the second step.</typeparam>
-        /// <typeparam name="C">The combined result type.</typeparam>
-        /// <param name="b">The second step.</param>
-        /// <param name="f">The function that combines both completed values.</param>
-        /// <returns>The combined fetch step.</returns>
-        public FetchStep<C> Zip<B, C>(FetchStep<B> b, Func<A, B, C> f) =>
-            (a, b) switch
-            {
-                (Done<A>(var _a), Done<B>(var _b)) => new Done<C>(f(_a, _b)),
-                (Blocked<A>(var reqs, var cont), Done<B>(var _b)) =>
-                    new Blocked<C>(
-                        reqs,
-                        () => cont().Map(_a => f(_a, _b))),
-
-                (Done<A>(var _a), Blocked<B>(var reqs, var cont)) =>
-                    new Blocked<C>(
-                        reqs,
-                        () => cont().Map(_b => f(_a, _b))),
-                (Blocked<A>(var reqsA, var contA), Blocked<B>(var reqsB, var contB)) =>
-                    new Blocked<C>(
-                        reqsA.Concat(reqsB).ToArray(),
-                        () => contA().Zip(contB(), f)
-                    ),
-                _ => throw new ArgumentOutOfRangeException($"({nameof(a)},{nameof(b)}")
-            };
-    }
+            (Done<A>(var _a), Blocked<B>(var reqs, var cont)) =>
+                new Blocked<C>(reqs, () => cont().Map(_b => f(_a, _b))),
+            (Blocked<A>(var reqsA, var contA), Blocked<B>(var reqsB, var contB)) =>
+                new Blocked<C>(
+                    reqsA.Concat(reqsB).ToArray(),
+                    () => contA().Zip(contB(), f)
+                ),
+            _ => throw new ArgumentOutOfRangeException($"({nameof(a)},{nameof(b)}")
+        };
 }
