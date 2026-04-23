@@ -3,4 +3,5 @@
   <Project Path="Naxl.Demo/Naxl.Demo.csproj" />
   <Project Path="Naxl.Generator.Test/Naxl.Generator.Test.csproj" />
   <Project Path="Naxl.Generator/Naxl.Generator.csproj" />
+  <Project Path="Naxl.Core.Test/Naxl.Core.Test.csproj" />
 </Solution>
