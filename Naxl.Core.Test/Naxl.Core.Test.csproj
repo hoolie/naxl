@@ -3,25 +3,28 @@
     <PropertyGroup>
         <TargetFramework>net8.0</TargetFramework>
         <LangVersion>latest</LangVersion>
-        <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <IsPackable>false</IsPackable>
     </PropertyGroup>
 
     <ItemGroup>
         <PackageReference Include="coverlet.collector" Version="6.0.4"/>
+        <PackageReference Include="FsCheck.NUnit" Version="2.16.5"/>
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.0"/>
-        <PackageReference Include="NUnit" Version="4.3.2"/>
+        <PackageReference Include="NUnit" Version="3.14.0"/>
         <PackageReference Include="NUnit.Analyzers" Version="4.7.0"/>
         <PackageReference Include="NUnit3TestAdapter" Version="5.0.0"/>
     </ItemGroup>
 
     <ItemGroup>
-        <Using Include="NUnit.Framework" />
+      <ProjectReference Include="..\naxl.core\naxl.core.csproj" />
     </ItemGroup>
 
     <ItemGroup>
-      <ProjectReference Include="..\naxl.core\naxl.core.csproj" />
+      <Using Include="NUnit.Framework" />
+      <Using Include="NUnit.Framework.Constraints" />
+      <Using Include="System.Collections.Generic" />
+      <Using Include="System.Linq" />
     </ItemGroup>
 
 </Project>

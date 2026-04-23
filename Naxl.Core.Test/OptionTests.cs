@@ -4,7 +4,7 @@ namespace Naxl.Core.Test;
 
 public class OptionTests
 {
-    [Test]
+    [NUnit.Framework.Test]
     public void Map_identity_on_Some()
     {
         var opt = new Some<int>(5);
@@ -12,7 +12,7 @@ public class OptionTests
         Assert.That(result, Is.EqualTo(opt));
     }
 
-    [Test]
+    [NUnit.Framework.Test]
     public void Map_identity_on_None()
     {
         var opt = new None<int>();
@@ -20,7 +20,7 @@ public class OptionTests
         Assert.That(result, Is.EqualTo(opt));
     }
 
-    [Test]
+    [NUnit.Framework.Test]
     public void Map_composes_correctly()
     {
         var opt = new Some<int>(2);
@@ -33,7 +33,7 @@ public class OptionTests
         Assert.That(composed, Is.EqualTo(direct));
     }
 
-    [Test]
+    [NUnit.Framework.Test]
     public void Map_preserves_none()
     {
         var none = new None<int>();
@@ -41,7 +41,7 @@ public class OptionTests
         Assert.That(mapped, Is.TypeOf<None<int>>());
     }
 
-    [Test]
+    [NUnit.Framework.Test]
     public void Map_transforms_value()
     {
         var some = new Some<int>(5);
@@ -49,7 +49,7 @@ public class OptionTests
         Assert.That(((Some<int>)mapped).Value, Is.EqualTo(10));
     }
 
-    [Test]
+    [NUnit.Framework.Test]
     public void Match_returns_value_for_Some()
     {
         var some = new Some<string>("hello");
@@ -57,7 +57,7 @@ public class OptionTests
         Assert.That(result, Is.EqualTo("hello"));
     }
 
-    [Test]
+    [NUnit.Framework.Test]
     public void Match_returns_fallback_for_None()
     {
         var none = new None<string>();
