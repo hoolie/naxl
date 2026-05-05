@@ -10,7 +10,7 @@ internal static class ClauseDependencies
         var provider = dependencies
             .SelectMany(d => ClauseDependency.GetBoundNames(d).Select(boundName => (boundName, d)))
             .ToDictionary(tpl => tpl.boundName, tpl => tpl.d);
-        return dependencies.Where(node => node.DependsOn.Count == 1)
+        return dependencies.Where(node => node.DependsOn.Count == 1 && IsEffectful(node))
                 .Select<ClauseDependencyModel, (ClauseDependencyModel, ClauseDependencyModel)>(node =>
                     (provider[node.DependsOn[0]], node)
                 )
@@ -29,6 +29,9 @@ internal static class ClauseDependencies
         ClauseDependencyModel next,
         IReadOnlyList<ClauseDependencyModel> all)
     {
+        if (!IsEffectful(current) || !IsEffectful(next))
+            return false;
+
         var currentNames = ClauseDependency.GetBoundNames(current);
         if (currentNames.Length == 0)
             return false;
@@ -64,4 +67,7 @@ internal static class ClauseDependencies
             var (a, b) => new MergeDependency([a, b], a.DependsOn)
         };
     }
+
+    private static bool IsEffectful(ClauseDependencyModel node) =>
+        node is FromDependency or MergeDependency;
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 namespace Naxl.Generator;
 
@@ -73,7 +74,10 @@ static partial class Plan
             FromDependency from => new BindPlan(currentPlan, from),
             LetDependency let => new MapPlan(currentPlan, let),
             SelectDependency select => new MapPlan(currentPlan, select),
-            MergeDependency merged => Build(merged.Children, [], currentPlan),
+            MergeDependency merged => Build(
+                merged.Children,
+                merged.DependsOn.Select(name => new LetDependency(name, IdentifierName(name), Array.Empty<string>())).ToArray(),
+                currentPlan),
 
             _ => throw new ArgumentOutOfRangeException(nameof(node), node, null)
         };

@@ -119,6 +119,47 @@ internal static partial class Plan
 
         var body = Rewrite(mapPlan.MapNode.Syntax, lambdaScope);
 
+        if (mapPlan.MapNode is LetDependency letClause)
+        {
+            var members = new List<AnonymousObjectMemberDeclaratorSyntax>();
+
+            foreach (var kvp in lambdaScope)
+                members.Add(
+                    AnonymousObjectMemberDeclarator(
+                        NameEquals(IdentifierName(kvp.Key)),
+                        ParseExpression(kvp.Value)));
+
+            members.Add(
+                AnonymousObjectMemberDeclarator(
+                    NameEquals(IdentifierName(letClause.BoundName)),
+                    body));
+
+            var projection = AnonymousObjectCreationExpression(SeparatedList(members));
+
+            var letLambda =
+                SimpleLambdaExpression(
+                    Parameter(Identifier(carrierName)),
+                    projection);
+
+            var letMapCall =
+                InvocationExpression(
+                        MemberAccessExpression(
+                            SyntaxKind.SimpleMemberAccessExpression,
+                            ParenthesizeIfNeeded(inputSyntax),
+                            IdentifierName("Map")))
+                    .WithArgumentList(
+                        ArgumentList(
+                            SingletonSeparatedList(
+                                Argument(letLambda))));
+
+            var letScope = new Dictionary<string, string>(inputScope)
+            {
+                [letClause.BoundName] = letClause.BoundName
+            };
+
+            return (letMapCall, letScope);
+        }
+
         var mapLambda =
             SimpleLambdaExpression(
                 Parameter(Identifier(carrierName)),
@@ -134,11 +175,7 @@ internal static partial class Plan
                     ArgumentList(
                         SingletonSeparatedList(
                             Argument(mapLambda))));
-        var resultScope = new Dictionary<string, string>();
-        foreach (var key in inputScope.Keys)
-            resultScope[key] = key;
-        if (mapPlan.MapNode is LetDependency letClause) resultScope[letClause.BoundName] = letClause.BoundName;
-        return (mapCall, new Dictionary<string, string>(resultScope));
+        return (mapCall, new Dictionary<string, string>(inputScope));
     }
 
     private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderZip(ZipPlan zipPlan)

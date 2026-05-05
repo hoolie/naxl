@@ -1,13 +1,10 @@
 #pragma warning disable NUnit1027
 
-using System;
-using System.Collections.Generic;
-using System.Linq;
+using System.Collections.Immutable;
+using FsCheck;
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using FsCheck;
-using FsCheck.NUnit;
-using Naxl.Generator;
 using PropertyAttribute = FsCheck.NUnit.PropertyAttribute;
 using Random = System.Random;
 
@@ -15,306 +12,363 @@ namespace Naxl.Generator.Test;
 
 public class GeneratorPropertyTests
 {
-    [FsCheck.NUnit.Property]
-    public Property FromClause_Depends_On_Previous_Only(NonNegativeInt seed)
+    [Property(MaxTest = 50)]
+    public Property Parsed_Dependencies_Match_The_Query_Model(NonNegativeInt seed)
     {
-        var random = new Random(seed.Item);
-        var deps = GenerateValidDependencies(random, 5);
+        var model = QueryModel.Create(seed.Item);
+        var parsed = ParseDependencies(model.Source);
 
-        var fromDeps = deps.OfType<FromDependency>().ToList();
-        
-        // Log all from clauses and their dependencies
-        var allFromInfo = string.Join("; ", fromDeps.Select(f => $"{f.BoundName}([{string.Join(",", f.DependsOn)}])"));
-        Console.WriteLine($"[DEBUG] seed={seed.Item}: fromDeps={fromDeps.Count}, info=[{allFromInfo}]");
+        var matches = parsed.Count == model.Clauses.Count &&
+                      parsed.Zip(model.Clauses, ClauseMatches).All(x => x);
 
-        if (fromDeps.Count <= 1)
-            return true.ToProperty().Collect($"fromDeps: {fromDeps.Count}, [{allFromInfo}]");
-
-        var boundNames = new HashSet<string> { "ctx" };
-        var result = true;
-        var errorMsg = "";
-
-        foreach (var from in fromDeps)
-        {
-            var allDepsArePrevious = from.DependsOn.All(boundNames.Contains);
-            if (!allDepsArePrevious)
-            {
-                var missing = from.DependsOn.Where(d => !boundNames.Contains(d)).ToList();
-                errorMsg = $"From '{from.BoundName}' depends on [{string.Join(",", from.DependsOn)}] but only [{string.Join(",", boundNames)}] are resolved";
-                Console.WriteLine($"[DEBUG] FAIL: {errorMsg}");
-            }
-            result = result && allDepsArePrevious;
-            boundNames.Add(from.BoundName);
-        }
-
-        return result.ToProperty().Collect(result ? $"OK: [{allFromInfo}]" : $"FAIL: {errorMsg}");
+        return matches.ToProperty().Collect(model.QueryText);
     }
 
-    [FsCheck.NUnit.Property]
-    public Property Optimization_Preserves_All_Clauses(NonNegativeInt seed)
+    [Property(MaxTest = 50)]
+    public Property Optimize_Preserves_Bound_Names_For_Parsed_Queries(NonNegativeInt seed)
     {
-        var random = new Random(seed.Item);
-        var deps = GenerateValidDependencies(random, 5);
-        var originalCount = deps.Count;
-        var optimized = ClauseDependencies.Optimize(deps.ToArray());
+        var model = QueryModel.Create(seed.Item);
+        var parsed = ParseDependencies(model.Source);
+        var optimized = ClauseDependencies.Optimize(parsed.ToArray());
 
-        var allBoundNames = GetAllBoundNames(deps);
-        var optimizedBoundNames = GetAllBoundNames(optimized);
+        var originalNames = GetBoundNames(parsed);
+        var optimizedNames = GetBoundNames(optimized);
 
-        var result = allBoundNames.SetEquals(optimizedBoundNames);
-        return result.ToProperty().Collect($"original: {originalCount}, optimized: {optimized.Count}");
+        return originalNames.SetEquals(optimizedNames)
+            .ToProperty()
+            .Collect(model.QueryText);
     }
 
-    [FsCheck.NUnit.Property]
-    public Property Dependency_Graph_Has_No_Cycles(NonNegativeInt seed)
+    [Property(MaxTest = 25)]
+    public Property Parsed_Queries_Render_To_A_Compilable_Fetch_Expression(NonNegativeInt seed)
     {
-        var random = new Random(seed.Item);
-        var deps = GenerateValidDependencies(random, 5);
-        Console.WriteLine($"[DEBUG] seed={seed.Item}, deps.Count={deps.Count}");
-
+        var model = QueryModel.Create(seed.Item);
+        var parsed = ParseDependencies(model.Source);
+        var optimized = ClauseDependencies.Optimize(parsed.ToArray());
+        PlanModel plan;
         try
         {
-            var resolved = new HashSet<string>();
-
-            foreach (var dep in deps)
-            {
-                if (dep.DependsOn.Count == 0)
-                {
-                    if (dep is FromDependency fromDep)
-                        resolved.Add(fromDep.BoundName);
-                    continue;
-                }
-
-                var canResolve = dep.DependsOn.All(d => resolved.Contains(d));
-                if (!canResolve)
-                {
-                    var missing = dep.DependsOn.Where(d => !resolved.Contains(d)).ToList();
-                    var msg = $"Cannot resolve deps: [{string.Join(",", missing)}], resolved: [{string.Join(",", resolved)}]";
-                    Console.WriteLine($"[DEBUG] FAIL: {msg}");
-                    return false.ToProperty().Collect(msg);
-                }
-
-                if (dep is FromDependency fromDep2)
-                    resolved.Add(fromDep2.BoundName);
-                else if (dep is LetDependency let)
-                    resolved.Add(let.BoundName);
-            }
-            return true.ToProperty().Collect($"resolved: [{string.Join(",", resolved)}]");
+            plan = Plan.Build(optimized, [], new Empty());
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[DEBUG] Exception: {ex.Message}");
-            return false.ToProperty().Collect($"Exception: {ex.Message}");
+            throw new InvalidOperationException(
+                model.QueryText + Environment.NewLine + Environment.NewLine +
+                "Parsed:" + Environment.NewLine +
+                string.Join(Environment.NewLine, parsed.Select(DescribeDependency)) + Environment.NewLine + Environment.NewLine +
+                "Optimized:" + Environment.NewLine +
+                string.Join(Environment.NewLine, optimized.Select(DescribeDependency)),
+                ex);
         }
+
+        var (syntax, _) = Plan.Render(plan);
+
+        var diagnostics = CompileRenderedExpression(syntax.NormalizeWhitespace().ToFullString());
+        var hasErrors = diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error);
+        if (hasErrors)
+            throw new InvalidOperationException(
+                model.QueryText + Environment.NewLine + Environment.NewLine +
+                syntax.NormalizeWhitespace().ToFullString() + Environment.NewLine + Environment.NewLine +
+                string.Join(Environment.NewLine, diagnostics.Select(d => d.ToString())));
+
+        return (!hasErrors)
+            .ToProperty()
+            .Collect(model.QueryText + Environment.NewLine + string.Join(Environment.NewLine, diagnostics));
     }
 
-    [FsCheck.NUnit.Property]
-    public Property Plan_Builds_For_Valid_Dependencies(NonNegativeInt seed)
+    private static bool ClauseMatches(ClauseDependencyModel actual, ClauseSpec expected)
     {
-        var random = new Random(seed.Item);
-        var count = 4 + (seed.Item % 5);
-        var deps = GenerateValidDependencies(random, count);
+        if (actual.GetType() != expected.Kind)
+            return false;
 
-        try
+        var actualDeps = new HashSet<string>(actual.DependsOn);
+        var expectedDeps = new HashSet<string>(expected.DependsOn);
+        if (!actualDeps.SetEquals(expectedDeps))
+            return false;
+
+        return (actual, expected.BoundName) switch
         {
-            var optimized = ClauseDependencies.Optimize(deps.ToArray());
-            var plan = Plan.Build(optimized, [], new Empty());
-            return (plan != null).ToProperty().Collect($"deps: {deps.Count}, optimized: {optimized.Count}");
-        }
-        catch (Exception ex)
-        {
-            return false.ToProperty().Collect($"Exception: {ex.GetType().Name} - {ex.Message}");
-        }
-    }
-
-    [FsCheck.NUnit.Property]
-    public Property Merge_Dependency_Creates_Valid_Plan(NonNegativeInt seed)
-    {
-        var random = new Random(seed.Item);
-        var deps = GenerateValidDependencies(random, 3);
-
-        var toMerge = deps.Take(2).ToList();
-        if (toMerge.Count < 2)
-            return true.ToProperty();
-
-        var merged = new MergeDependency(toMerge, toMerge[0].DependsOn);
-        var remaining = deps.Skip(2).Append(merged).ToList();
-
-        try
-        {
-            var plan = Plan.Build(remaining, [], new Empty());
-            return (plan != null).ToProperty();
-        }
-        catch
-        {
-            return false.ToProperty();
-        }
-    }
-
-    [FsCheck.NUnit.Property]
-    public Property Plan_Contains_All_Sources(NonNegativeInt seed)
-    {
-        var random = new Random(seed.Item);
-        var deps = GenerateValidDependencies(random, 4);
-        Console.WriteLine($"[DEBUG] seed={seed.Item}, deps.Count={deps.Count}");
-
-        var sources = deps.OfType<FromDependency>().ToList();
-        Console.WriteLine($"[DEBUG] sources.Count={sources.Count}");
-
-        if (sources.Count == 0)
-            return true.ToProperty().Collect("No sources generated");
-
-        try
-        {
-            var plan = Plan.Build(deps, [], new Empty());
-            var sourceCount = CountSources(plan);
-            var result = sourceCount == sources.Count;
-            var msg = result 
-                ? $"OK: {sourceCount} sources in plan, {sources.Count} expected"
-                : $"FAIL: {sourceCount} sources in plan, {sources.Count} expected";
-            Console.WriteLine($"[DEBUG] {msg}");
-            return result.ToProperty().Collect(msg);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[DEBUG] Exception: {ex.GetType().Name} - {ex.Message}");
-            return false.ToProperty().Collect($"Exception: {ex.GetType().Name} - {ex.Message}");
-        }
-    }
-
-    // [FsCheck.NUnit.Property]
-    // public Property FromClause_Depends_On_Previous_Only(NonNegativeInt seed)
-    // {
-    //     var random = new Random(seed.Item);
-    //     var deps = GenerateValidDependencies(random, 5);
-    //     Console.WriteLine($"[DEBUG] seed={seed.Item}, deps.Count={deps.Count}");
-    //     foreach(var dep in deps )
-    //         Console.WriteLine(dep);
-    //
-    //     var fromDeps = deps.OfType<FromDependency>().ToList();
-    //     Console.WriteLine($"[DEBUG] fromDeps.Count={fromDeps.Count}");
-    //
-    //     if (fromDeps.Count <= 1)
-    //         return true.ToProperty().Collect($"fromDeps: {fromDeps.Count}");
-    //
-    //     var boundNames = new HashSet<string> { "ctx" };
-    //     var result = true;
-    //     var errorMsg = "";
-    //
-    //     foreach (var from in fromDeps)
-    //     {
-    //         var allDepsArePrevious = from.DependsOn.All(boundNames.Contains);
-    //         if (!allDepsArePrevious)
-    //         {
-    //             var missing = from.DependsOn.Where(d => !boundNames.Contains(d)).ToList();
-    //             errorMsg = $"From '{from.BoundName}' depends on [{string.Join(",", from.DependsOn)}] but only [{string.Join(",", boundNames)}] are resolved. Missing: [{string.Join(",", missing)}]";
-    //             Console.WriteLine($"[DEBUG] FAIL: {errorMsg}");
-    //         }
-    //         result = result && allDepsArePrevious;
-    //         boundNames.Add(from.BoundName);
-    //     }
-    //
-    //     return result.ToProperty().Collect(result ? "OK" : errorMsg);
-    // }
-
-    [FsCheck.NUnit.Property]
-    public Property Render_Produces_Valid_Syntax(NonNegativeInt seed)
-    {
-        var random = new Random(seed.Item);
-        var deps = GenerateValidDependencies(random, 3);
-
-        try
-        {
-            var optimized = ClauseDependencies.Optimize(deps.ToArray());
-            var plan = Plan.Build(optimized, [], new Empty());
-            var (syntax, scope) = Plan.Render(plan);
-
-            var valid = syntax != null && scope.Count > 0;
-            return valid.ToProperty();
-        }
-        catch
-        {
-            return false.ToProperty();
-        }
-    }
-
-    private static List<ClauseDependencyModel> GenerateValidDependencies(Random random, int count)
-    {
-        var deps = new List<ClauseDependencyModel>();
-        var boundNames = new List<string>();
-
-        var firstSource = new FromDependency(
-            "ctx",
-            ParseExpression("Fetch.Request(new GetPokemon(\"pikachu\"))"),
-            Array.Empty<string>());
-        deps.Add(firstSource);
-        boundNames.Add("ctx");
-
-        for (int i = 0; i < count - 1; i++)
-        {
-            var depType = random.Next(4);
-            var depIndex = random.Next(boundNames.Count);
-
-            switch (depType)
-            {
-                case 0:
-                case 1:
-                    var fromName = $"v{i + 1}";
-                    deps.Add(new FromDependency(
-                        fromName,
-                        ParseExpression($"Fetch.Request(new GetPokemon(\"{fromName}\"))"),
-                        new[] { boundNames[depIndex] }));
-                    boundNames.Add(fromName);
-                    break;
-                case 2:
-                    var letName = $"let{i + 1}";
-                    deps.Add(new LetDependency(
-                        letName,
-                        ParseExpression($"{boundNames[depIndex]}.Weight"),
-                        new[] { boundNames[depIndex] }));
-                    boundNames.Add(letName);
-                    break;
-                case 3:
-                    deps.Add(new SelectDependency(
-                        ParseExpression($"{boundNames[depIndex]}.ToString()"),
-                        new[] { boundNames[depIndex] }));
-                    break;
-            }
-        }
-
-        return deps;
-    }
-
-    private static HashSet<string> GetAllBoundNames(IReadOnlyList<ClauseDependencyModel> deps)
-    {
-        var names = new HashSet<string>();
-        foreach (var dep in deps)
-        {
-            foreach (var name in ClauseDependency.GetBoundNames(dep))
-            {
-                names.Add(name);
-            }
-        }
-        return names;
-    }
-
-    private static int CountSources(PlanModel plan)
-    {
-        return plan switch
-        {
-            SourcePlan => 1,
-            MapPlan mp => CountSources(mp.Input),
-            BindPlan bp => CountSources(bp.Input),
-            ZipPlan zp => CountSources(zp.Left) + CountSources(zp.Right),
-            Empty => 0,
-            _ => 0
+            (FromDependency from, { } name) => from.BoundName == name,
+            (LetDependency let, { } name) => let.BoundName == name,
+            (SelectDependency, null) => true,
+            _ => false
         };
     }
 
-    private static ExpressionSyntax ParseExpression(string expr)
+    private static IReadOnlyList<ClauseDependencyModel> ParseDependencies(string source)
     {
-        return CSharpSyntaxTree.ParseText($"{expr}").GetRoot().DescendantNodes()
-            .OfType<ExpressionSyntax>()
-            .First();
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions);
+        var compilation = CSharpCompilation.Create(
+            assemblyName: "GeneratorPropertyTests",
+            syntaxTrees: [syntaxTree],
+            references: GetMetadataReferences(),
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var sourceErrors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        if (sourceErrors.Length > 0)
+            throw new InvalidOperationException(string.Join(Environment.NewLine, sourceErrors.Select(d => d.ToString())));
+
+        var semanticModel = compilation.GetSemanticModel(syntaxTree);
+        var query = syntaxTree.GetRoot().DescendantNodes().OfType<QueryExpressionSyntax>().Single();
+        var clauses = QuerySyntaxClauses.FromQueryExpressionSyntax(query);
+        if (clauses is null)
+            throw new InvalidOperationException("Failed to parse generated query syntax.");
+
+        var dependencies = Parse.FromQuerySyntaxClauses(clauses, semanticModel);
+        if (dependencies is null)
+            throw new InvalidOperationException("Failed to parse generated dependencies.");
+
+        return dependencies;
     }
+
+    private static ImmutableArray<Diagnostic> CompileRenderedExpression(string renderedExpression)
+    {
+        var source = $$"""
+        using Naxl.Core;
+
+        public sealed record PokemonDto(string Name, int Weight);
+        public sealed record BerryDto(string Name, int Size);
+        public sealed record GetPokemon(string Name) : IRequest<PokemonDto>;
+        public sealed record GetBerry(string Name) : IRequest<BerryDto>;
+
+        public static class Program
+        {
+            public static Fetch<PokemonDto> pokemon(string name) => Fetch.Request(new GetPokemon(name));
+            public static Fetch<BerryDto> berry(string name) => Fetch.Request(new GetBerry(name));
+
+            public static Fetch<string> Rendered(string pokeName) => {{renderedExpression}};
+        }
+        """;
+
+        var compilation = CSharpCompilation.Create(
+            assemblyName: "RenderedGeneratorPropertyTests",
+            syntaxTrees: [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview))],
+            references: GetMetadataReferences(),
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        return compilation.GetDiagnostics();
+    }
+
+    private static HashSet<string> GetBoundNames(IEnumerable<ClauseDependencyModel> dependencies)
+    {
+        var result = new HashSet<string>();
+        foreach (var dependency in dependencies)
+        {
+            foreach (var name in ClauseDependency.GetBoundNames(dependency))
+                result.Add(name);
+        }
+
+        return result;
+    }
+
+    private static string DescribeDependency(ClauseDependencyModel dependency)
+    {
+        var name = dependency switch
+        {
+            FromDependency from => from.BoundName,
+            LetDependency let => let.BoundName,
+            SelectDependency => "select",
+            MergeDependency merge => "merge(" + string.Join(",", merge.Children.SelectMany(ClauseDependency.GetBoundNames)) + ")",
+            _ => "?"
+        };
+
+        return $"{dependency.GetType().Name} {name} -> [{string.Join(",", dependency.DependsOn)}]";
+    }
+
+    private static MetadataReference[] GetMetadataReferences()
+    {
+        var tpa = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator)
+            .Select(path => MetadataReference.CreateFromFile(path));
+
+        var naxlCore = MetadataReference.CreateFromFile(typeof(Naxl.Core.Naxl).Assembly.Location);
+
+        return tpa
+            .Append(naxlCore)
+            .GroupBy(r => ((PortableExecutableReference)r).FilePath, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToArray();
+    }
+
+    private sealed record ClauseSpec(Type Kind, string? BoundName, IReadOnlyList<string> DependsOn, string Text);
+
+    private enum ValueKind
+    {
+        Pokemon,
+        Berry,
+        String,
+        Int
+    }
+
+    private sealed record BoundValue(string Name, ValueKind Kind);
+
+    private sealed record QueryModel(string Source, string QueryText, IReadOnlyList<ClauseSpec> Clauses)
+    {
+        public static QueryModel Create(int seed)
+        {
+            var random = new Random(seed);
+            var clauses = new List<ClauseSpec>();
+            var values = new List<BoundValue>();
+            var queryLines = new List<string>();
+
+            clauses.Add(new ClauseSpec(typeof(FromDependency), "p0", Array.Empty<string>(), "from p0 in pokemon(pokeName)"));
+            values.Add(new BoundValue("p0", ValueKind.Pokemon));
+            queryLines.Add("from p0 in pokemon(pokeName)");
+
+            var count = 4 + seed % 4;
+            for (var i = 1; i < count; i++)
+            {
+                var choice = random.Next(4);
+                switch (choice)
+                {
+                    case 0:
+                    {
+                        var argument = CreateStringExpression(random, values);
+                        var name = $"p{i}";
+                        var text = $"from {name} in pokemon({argument.Text})";
+                        clauses.Add(new ClauseSpec(typeof(FromDependency), name, argument.DependsOn, text));
+                        values.Add(new BoundValue(name, ValueKind.Pokemon));
+                        queryLines.Add(text);
+                        break;
+                    }
+                    case 1:
+                    {
+                        var argument = CreateStringExpression(random, values);
+                        var name = $"b{i}";
+                        var text = $"from {name} in berry({argument.Text})";
+                        clauses.Add(new ClauseSpec(typeof(FromDependency), name, argument.DependsOn, text));
+                        values.Add(new BoundValue(name, ValueKind.Berry));
+                        queryLines.Add(text);
+                        break;
+                    }
+                    case 2:
+                    {
+                        var expression = CreateStringExpression(random, values);
+                        var name = $"s{i}";
+                        var text = $"let {name} = {expression.Text}";
+                        clauses.Add(new ClauseSpec(typeof(LetDependency), name, expression.DependsOn, text));
+                        values.Add(new BoundValue(name, ValueKind.String));
+                        queryLines.Add(text);
+                        break;
+                    }
+                    default:
+                    {
+                        var expression = CreateIntExpression(random, values);
+                        var name = $"n{i}";
+                        var text = $"let {name} = {expression.Text}";
+                        clauses.Add(new ClauseSpec(typeof(LetDependency), name, expression.DependsOn, text));
+                        values.Add(new BoundValue(name, ValueKind.Int));
+                        queryLines.Add(text);
+                        break;
+                    }
+                }
+            }
+
+            var selectExpression = CreateSelectableStringExpression(random, values);
+            var selectText = $"select {selectExpression.Text}";
+            clauses.Add(new ClauseSpec(typeof(SelectDependency), null, selectExpression.DependsOn, selectText));
+            queryLines.Add(selectText);
+
+            var queryText = string.Join(Environment.NewLine + "        ", queryLines);
+            var source = $$"""
+            using Naxl.Core;
+
+            public sealed record PokemonDto(string Name, int Weight);
+            public sealed record BerryDto(string Name, int Size);
+            public sealed record GetPokemon(string Name) : IRequest<PokemonDto>;
+            public sealed record GetBerry(string Name) : IRequest<BerryDto>;
+
+            public static class Program
+            {
+                public static Fetch<PokemonDto> pokemon(string name) => Fetch.Request(new GetPokemon(name));
+                public static Fetch<BerryDto> berry(string name) => Fetch.Request(new GetBerry(name));
+
+                public static Fetch<string> Query(string pokeName) =>
+                    Naxl.Core.Naxl.Do(pokeName, _ =>
+                        {{queryText}});
+            }
+            """;
+
+            return new QueryModel(source, queryText, clauses);
+        }
+
+        private static GeneratedExpression CreateSelectableStringExpression(Random random, IReadOnlyList<BoundValue> values)
+        {
+            var stringCapable = values
+                .Where(v => v.Kind is ValueKind.Pokemon or ValueKind.Berry or ValueKind.String)
+                .ToList();
+
+            if (stringCapable.Count == 0)
+                return new GeneratedExpression("pokeName", Array.Empty<string>());
+
+            return CreateStringExpression(random, values);
+        }
+
+        private static GeneratedExpression CreateStringExpression(Random random, IReadOnlyList<BoundValue> values)
+        {
+            if (values.Count == 0 || random.Next(4) == 0)
+                return new GeneratedExpression("pokeName", Array.Empty<string>());
+
+            var candidates = values
+                .Where(v => v.Kind is ValueKind.Pokemon or ValueKind.Berry or ValueKind.String)
+                .ToList();
+
+            if (candidates.Count == 0)
+                return new GeneratedExpression("pokeName", Array.Empty<string>());
+
+            if (candidates.Count == 1 || random.Next(3) != 0)
+                return CreateSimpleStringExpression(random, candidates);
+
+            var left = CreateSimpleStringExpression(random, candidates);
+            var right = CreateSimpleStringExpression(random, candidates);
+            return new GeneratedExpression(
+                $"{left.Text} + \"-\" + {right.Text}",
+                left.DependsOn.Concat(right.DependsOn).Distinct().ToArray());
+        }
+
+        private static GeneratedExpression CreateSimpleStringExpression(Random random, IReadOnlyList<BoundValue> candidates)
+        {
+            var chosen = candidates[random.Next(candidates.Count)];
+            return chosen.Kind switch
+            {
+                ValueKind.Pokemon or ValueKind.Berry => new GeneratedExpression($"{chosen.Name}.Name", [chosen.Name]),
+                ValueKind.String => new GeneratedExpression(chosen.Name, [chosen.Name]),
+                _ => throw new InvalidOperationException("Unexpected string candidate.")
+            };
+        }
+
+        private static GeneratedExpression CreateIntExpression(Random random, IReadOnlyList<BoundValue> values)
+        {
+            var candidates = values
+                .Where(v => v.Kind is ValueKind.Pokemon or ValueKind.Berry or ValueKind.Int)
+                .ToList();
+
+            if (candidates.Count == 0)
+                return new GeneratedExpression("0", Array.Empty<string>());
+
+            if (candidates.Count == 1 || random.Next(3) != 0)
+                return CreateSimpleIntExpression(random, candidates);
+
+            var left = CreateSimpleIntExpression(random, candidates);
+            var right = CreateSimpleIntExpression(random, candidates);
+            return new GeneratedExpression(
+                $"{left.Text} + {right.Text}",
+                left.DependsOn.Concat(right.DependsOn).Distinct().ToArray());
+        }
+
+        private static GeneratedExpression CreateSimpleIntExpression(Random random, IReadOnlyList<BoundValue> candidates)
+        {
+            var chosen = candidates[random.Next(candidates.Count)];
+            return chosen.Kind switch
+            {
+                ValueKind.Pokemon => new GeneratedExpression($"{chosen.Name}.Weight", [chosen.Name]),
+                ValueKind.Berry => new GeneratedExpression($"{chosen.Name}.Size", [chosen.Name]),
+                ValueKind.Int => new GeneratedExpression(chosen.Name, [chosen.Name]),
+                _ => throw new InvalidOperationException("Unexpected int candidate.")
+            };
+        }
+    }
+
+    private sealed record GeneratedExpression(string Text, IReadOnlyList<string> DependsOn);
 }
