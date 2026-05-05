@@ -18,12 +18,12 @@ public static class Fetch
     /// <param name="req">The request to execute.</param>
     /// <returns>A fetch program that resolves to the request response.</returns>
     public static Fetch<T> Request<T>(IRequest<T> req) =>
-        runtime => runtime.TryGetResult(req) switch
+        runtime => Runtime.TryGetResult<T>(runtime, req) switch
         {
             Some<T> some => new Done<T>(some.Value),
             None<T> => new Blocked<T>(
                 new[] { req },
-                () => runtime.TryGetResult(req) switch
+                () => Runtime.TryGetResult<T>(runtime, req) switch
                 {
                     Some<T> some => new Done<T>(some.Value),
                     _ => throw new ArgumentOutOfRangeException()
