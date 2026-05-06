@@ -1,9 +1,9 @@
 using System.Text.Json;
-using Naxl.Demo.Models.PokeApi;
+using Naxl.Demo.PokemonApi.Models;
 
-namespace Naxl.Demo;
+namespace Naxl.Demo.PokemonApi;
 
-public static class PokeApiDemo
+public static class PokeApi
 {
     private static readonly HttpClient Http = new()
     {

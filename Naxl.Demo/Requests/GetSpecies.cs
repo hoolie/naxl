@@ -1,5 +1,5 @@
 using Naxl.Core;
-using Naxl.Demo.Models.PokeApi;
+using Naxl.Demo.PokemonApi.Models;
 
 namespace Naxl.Demo.Requests;
 

@@ -1,38 +1,6 @@
-using Naxl.Demo.Models.PokeApi;
+using Naxl.Demo.PokemonApi.Models;
 
-namespace Naxl.Demo;
-
-public sealed record PokemonReportModel(
-    string Name,
-    int PokedexId,
-    IReadOnlyList<string> Types,
-    IReadOnlyList<AbilityReport> Abilities,
-    SpeciesFlags Species,
-    EvolutionChainReport EvolutionChain,
-    TypeMatchupReport TypeMatchup);
-
-public sealed record AbilityReport(
-    string Name,
-    string Effect);
-
-public sealed record SpeciesFlags(
-    bool IsBaby,
-    bool IsLegendary,
-    bool IsMythical,
-    string? Generation);
-
-public sealed record EvolutionChainReport(
-    IReadOnlyList<string> Stages);
-
-public sealed record TypeMatchupReport(
-    IReadOnlyList<string> DoubleDamageTo,
-    IReadOnlyList<string> DoubleDamageFrom,
-    IReadOnlyList<string> HalfDamageTo,
-    IReadOnlyList<string> HalfDamageFrom,
-    IReadOnlyList<string> NoDamageTo,
-    IReadOnlyList<string> NoDamageFrom);
-
-
+namespace Naxl.Demo.Models;
 
 public static class PokemonReport
 {
@@ -43,11 +11,11 @@ public static class PokemonReport
         IReadOnlyList<AbilityDto> abilityDtos,
         IReadOnlyList<TypeDto> typeDtos)
     {
-        if (pokemon is null) throw new ArgumentNullException(nameof(pokemon));
-        if (species is null) throw new ArgumentNullException(nameof(species));
-        if (evolutionChain is null) throw new ArgumentNullException(nameof(evolutionChain));
-        if (abilityDtos is null) throw new ArgumentNullException(nameof(abilityDtos));
-        if (typeDtos is null) throw new ArgumentNullException(nameof(typeDtos));
+        ArgumentNullException.ThrowIfNull(pokemon);
+        ArgumentNullException.ThrowIfNull(species);
+        ArgumentNullException.ThrowIfNull(evolutionChain);
+        ArgumentNullException.ThrowIfNull(abilityDtos);
+        ArgumentNullException.ThrowIfNull(typeDtos);
 
         var types = pokemon.Types
             .OrderBy(t => t.Slot)
@@ -101,8 +69,8 @@ public static class PokemonReport
                 string.Equals(x.Language.Name, "en", StringComparison.OrdinalIgnoreCase));
 
         return entry?.ShortEffect
-            ?? entry?.Effect
-            ?? entry?.FlavorText?.Replace("\n", " ").Replace("\f", " ");
+               ?? entry?.Effect
+               ?? entry?.FlavorText?.Replace("\n", " ").Replace("\f", " ");
     }
 
     private static IReadOnlyList<string> FlattenEvolutionChain(ChainLinkDto root)

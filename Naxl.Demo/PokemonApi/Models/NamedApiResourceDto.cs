@@ -1,4 +1,4 @@
-namespace Naxl.Demo.Models.PokeApi;
+namespace Naxl.Demo.PokemonApi.Models;
 
 public sealed record NamedApiResourceDto(
     string Name,

@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Naxl.Demo.Models.PokeApi;
+namespace Naxl.Demo.PokemonApi.Models;
 
 public sealed record PokemonSpeciesDto(
     [property: JsonPropertyName("name")] string Name,

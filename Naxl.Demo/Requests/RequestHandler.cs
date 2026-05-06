@@ -1,7 +1,7 @@
 using Naxl.Core;
-using Naxl.Demo.Requests;
+using Naxl.Demo.PokemonApi;
 
-namespace Naxl.Demo;
+namespace Naxl.Demo.Requests;
 
 public class RequestHandler : IRequestBatchHandler
 {
@@ -10,11 +10,11 @@ public class RequestHandler : IRequestBatchHandler
         IRuntime runtime,
         CancellationToken cancellationToken = default) =>
         Task.WhenAll(
-            ExecuteBatch(requests, runtime, cancellationToken, PokeApiDemo.FetchAbility, static (GetAbility req) => req.Name),
-            ExecuteBatch(requests, runtime, cancellationToken, PokeApiDemo.FetchSpecies, static (GetSpecies req) => req.Name),
-            ExecuteBatch(requests, runtime, cancellationToken, PokeApiDemo.FetchPokemon, static (GetPokemon req) => req.Name),
-            ExecuteBatch(requests, runtime, cancellationToken, PokeApiDemo.FetchEvolutionChain, static (GetEvolutionChain req) => req.dto),
-            ExecuteBatch(requests, runtime, cancellationToken, PokeApiDemo.FetchTypeInfo, static (GetTypeInfo req) => req.Name));
+            ExecuteBatch(requests, runtime, cancellationToken, PokeApi.FetchAbility, static (GetAbility req) => req.Name),
+            ExecuteBatch(requests, runtime, cancellationToken, PokeApi.FetchSpecies, static (GetSpecies req) => req.Name),
+            ExecuteBatch(requests, runtime, cancellationToken, PokeApi.FetchPokemon, static (GetPokemon req) => req.Name),
+            ExecuteBatch(requests, runtime, cancellationToken, PokeApi.FetchEvolutionChain, static (GetEvolutionChain req) => req.dto),
+            ExecuteBatch(requests, runtime, cancellationToken, PokeApi.FetchTypeInfo, static (GetTypeInfo req) => req.Name));
 
     private static async Task ExecuteBatch<TRequest, TArg, TResponse>(
         IReadOnlyList<IRequest> requests,
