@@ -153,7 +153,7 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
 
         var doSymbol = invocation.DoSymbol;
 
-        // todo use pattern matching
+        // todo use pattern matching and recursion
         switch (doSymbol.TypeParameters.Length)
         {
             case >= 2:
@@ -167,6 +167,7 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
                 return $"Fetch<{typeParam.Name}>";
             }
             default:
+                // todo: this is a hard failure
                 return "Fetch<object>";
         }
     }
