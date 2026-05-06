@@ -32,8 +32,7 @@ public static class QuerySyntaxClauses
                             letClause.Identifier.ValueText,
                             letClause),
 
-
-                    // todo: yield warning
+                    // todo: yield warning for unsupported query clauses instead of returning null
                     _ => null
                 }),
             new SelectClause(

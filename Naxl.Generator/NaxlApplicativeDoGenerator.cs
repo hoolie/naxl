@@ -151,25 +151,13 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
             return returnType.ToString();
         }
 
-        var doSymbol = invocation.DoSymbol;
+        var invocationType = invocation.SemanticModel.GetTypeInfo(invocation.Invocation).ConvertedType
+            ?? invocation.SemanticModel.GetTypeInfo(invocation.Invocation).Type;
 
-        // todo use pattern matching and recursion
-        switch (doSymbol.TypeParameters.Length)
-        {
-            case >= 2:
-            {
-                var resultTypeParam = doSymbol.TypeParameters[doSymbol.TypeParameters.Length - 1];
-                return $"Fetch<{resultTypeParam.Name}>";
-            }
-            case 1:
-            {
-                var typeParam = doSymbol.TypeParameters[0];
-                return $"Fetch<{typeParam.Name}>";
-            }
-            default:
-                // todo: this is a hard failure
-                return "Fetch<object>";
-        }
+        if (invocationType is null)
+            throw new InvalidOperationException("Unable to determine generated method return type");
+
+        return invocationType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
     }
 
     private static string GetLambdaParameters(LambdaExpressionSyntax lambda)

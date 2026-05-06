@@ -37,3 +37,12 @@ That makes it possible to write code in a direct style while still preserving op
 - [x] Add code as partial to keep context access
 - [x] Replace Optimize Marker with `Haxl.Do(_expression_)` 
 - [ ] cleanup code
+- [ ] support failing fetches
+- [ ] add Roslyn warnings when `Naxl.Do(...)` arguments do not match the supported shape
+- [ ] support `Naxl.Do(...)` with more than one parameter
+- [ ] add warnings for unsupported query clauses
+- [ ] fix Roslyn/analyzer version mismatch
+- [ ] fix remaining nullable warnings
+- [ ] replace generator hard failures with Roslyn diagnostics where appropriate
+- [ ] expand supported query shapes
+- [ ] add end-to-end tests for invalid `Naxl.Do(...)` shapes
