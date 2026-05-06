@@ -42,10 +42,9 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
             }
             catch (System.Exception ex)
             {
-                spc.ReportDiagnostic(Diagnostic.Create(
-                    GeneratorDiagnostics.GenerationFailed,
-                    invocation.Invocation.GetLocation(),
-                    ex.Message));
+                spc.ReportDiagnostic(GeneratorExceptionDiagnostics.Create(
+                    ex,
+                    invocation.Invocation.GetLocation()));
             }
         });
     }

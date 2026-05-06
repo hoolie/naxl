@@ -32,7 +32,7 @@ public static class Runner
 
                     var missingRequests =
                         requests.Distinct()
-                            .Where(req => runtime.TryGetResult(req) is None<object>)
+                            .Where(req => runtime.TryGetResult(req) is None<object?>)
                             .ToArray();
                     await handler.ExecuteBatchAsync(missingRequests, runtime, cancellationToken);
 

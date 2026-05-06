@@ -19,4 +19,12 @@ internal static class GeneratorDiagnostics
         category: "Naxl.Generator",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor UnsupportedDependencyGraph = new(
+        id: "NAXL003",
+        title: "Unsupported Naxl.Do dependency graph",
+        messageFormat: "{0}",
+        category: "Naxl.Generator",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
 }

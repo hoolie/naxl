@@ -10,8 +10,8 @@ public interface IRuntime
     /// Stores the resolved value for a request.
     /// </summary>
     /// <param name="key">The request that was resolved.</param>
-    /// <param name="value">The resolved response value.</param>
-    void Add(IRequest key, object value);
+    /// <param name="value">The resolved response value, which may be null.</param>
+    void Add(IRequest key, object? value);
 
     /// <summary>
     /// Attempts to retrieve a previously stored result for a request.
@@ -20,5 +20,5 @@ public interface IRuntime
     /// <returns>
     /// A populated option when the request has already been resolved; otherwise an empty option.
     /// </returns>
-    Option<object> TryGetResult(IRequest key);
+    Option<object?> TryGetResult(IRequest key);
 }

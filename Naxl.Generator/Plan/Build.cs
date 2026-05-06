@@ -29,7 +29,8 @@ static partial class Plan
             .ToList();
 
         if (ready.Count == 0)
-            throw new InvalidOperationException("Cycle detected");
+            throw new UnsupportedDependencyGraphException(
+                "The query dependencies cannot be planned into an optimized Naxl.Do method.");
 
         // Gruppiere ready-Knoten:
         // - unabhängige Sources/Teilpläne => Zip
