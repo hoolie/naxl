@@ -45,7 +45,12 @@ internal static class GeneratorSemanticTestSupport
             ?? throw new InvalidOperationException($"Could not parse dependencies for '{methodName}'.");
 
         var optimized = ClauseDependencies.Optimize(dependencies.ToArray());
-        var plan = Plan.Build(optimized, [], new Empty());
+        var plan = Plan.Build(optimized, [], new Empty()) switch
+        {
+            Success<PlanModel, GenerationError> success => success.Value,
+            Failure<PlanModel, GenerationError> failure => throw new InvalidOperationException(failure.Error.Message),
+            _ => throw new InvalidOperationException("Unknown plan result.")
+        };
         var (expression, _) = Plan.Render(plan);
         return expression.NormalizeWhitespace().ToFullString();
     }

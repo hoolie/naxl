@@ -1,6 +1,5 @@
 using System.Text;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
@@ -28,23 +27,33 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
                 return;
             }
 
-            try
+            var optimizedDependencies = ClauseDependencies.Optimize(invocation.Dependencies);
+            switch (Plan.Build(optimizedDependencies, [], new Empty()))
             {
-                var optimizedDependencies = ClauseDependencies.Optimize(invocation.Dependencies);
-                var plan = Plan.Build(optimizedDependencies, [], new Empty());
-                var (syntaxTree, _) = Plan.Render(plan);
-                var generatedBody = syntaxTree.ToFullString();
+                case Failure<PlanModel, GenerationError> failure:
+                    spc.ReportDiagnostic(failure.Error.ToDiagnostic(invocation.Invocation.GetLocation()));
+                    return;
 
-                var source = GeneratedMethodRenderer.Render(invocation, signature!, generatedBody);
-                var fileName = $"{invocation.ContainingType.Name}.{signature!.MethodName}.g.cs";
+                case Success<PlanModel, GenerationError> success:
+                    try
+                    {
+                        var (syntaxTree, _) = Plan.Render(success.Value);
+                        var generatedBody = syntaxTree.ToFullString();
 
-                spc.AddSource(fileName, SourceText.From(source, Encoding.UTF8));
-            }
-            catch (System.Exception ex)
-            {
-                spc.ReportDiagnostic(GeneratorExceptionDiagnostics.Create(
-                    ex,
-                    invocation.Invocation.GetLocation()));
+                        var source = GeneratedMethodRenderer.Render(invocation, signature!, generatedBody);
+                        var fileName = $"{invocation.ContainingType.Name}.{signature!.MethodName}.g.cs";
+
+                        spc.AddSource(fileName, SourceText.From(source, Encoding.UTF8));
+                    }
+                    catch (System.Exception ex)
+                    {
+                        spc.ReportDiagnostic(Diagnostic.Create(
+                            GeneratorDiagnostics.GenerationFailed,
+                            invocation.Invocation.GetLocation(),
+                            ex.Message));
+                    }
+
+                    break;
             }
         });
     }

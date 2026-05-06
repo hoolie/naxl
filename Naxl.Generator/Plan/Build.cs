@@ -8,14 +8,14 @@ namespace Naxl.Generator;
 static partial class Plan
 {
     
-    public static PlanModel Build(
+    public static Result<PlanModel, GenerationError> Build(
         IReadOnlyList<ClauseDependencyModel> remaining,
         IReadOnlyList<ClauseDependencyModel> available,
         PlanModel existingPlan
     )
     {
         if (remaining.Count == 0)
-            return existingPlan;
+            return Result<GenerationError>.Success(existingPlan);
 
         // find all items with exactly one dependency
         // merge them
@@ -29,15 +29,30 @@ static partial class Plan
             .ToList();
 
         if (ready.Count == 0)
-            throw new UnsupportedDependencyGraphException(
-                "The query dependencies cannot be planned into an optimized Naxl.Do method.");
+            return Result<PlanModel>.Failure(new GenerationError(
+                GeneratorDiagnostics.UnsupportedDependencyGraph,
+                "The query dependencies cannot be planned into an optimized Naxl.Do method."));
 
         // Gruppiere ready-Knoten:
         // - unabhängige Sources/Teilpläne => Zip
         // - Projektionen, die auf neue Werte zugreifen, eher später
         var batch = ChooseMaxParallelBatch(ready);
 
-        var batchPlan = ZipAll(batch.Select(n => BuildAtomic(n, existingPlan)).ToArray());
+        // todo: this should be an Result extension method named "Collect" that returns an array for all success or an array of failures. feel free to use another name that is better suited.
+        var batchPlans = new List<PlanModel>();
+        foreach (var node in batch)
+        {
+            switch (BuildAtomic(node, existingPlan))
+            {
+                case Failure<PlanModel, GenerationError> failure:
+                    return failure;
+                case Success<PlanModel, GenerationError> success:
+                    batchPlans.Add(success.Value);
+                    break;
+            }
+        }
+
+        var batchPlan = ZipAll(batchPlans.ToArray());
 
         var newAvailable = available.Union(batch).ToList();
         var newRemaining = remaining.Except(batch).ToList();
@@ -68,13 +83,13 @@ static partial class Plan
     }
 
 
-    private static PlanModel BuildAtomic(ClauseDependencyModel node, PlanModel currentPlan) =>
+    private static Result<PlanModel, GenerationError> BuildAtomic(ClauseDependencyModel node, PlanModel currentPlan) =>
         node switch
         {
-            FromDependency { DependsOn.Count: 0 } from => new SourcePlan(from),
-            FromDependency from => new BindPlan(currentPlan, from),
-            LetDependency let => new MapPlan(currentPlan, let),
-            SelectDependency select => new MapPlan(currentPlan, select),
+            FromDependency { DependsOn.Count: 0 } from => new Success<PlanModel, GenerationError>(new SourcePlan(from)),
+            FromDependency from => new Success<PlanModel, GenerationError>(new BindPlan(currentPlan, from)),
+            LetDependency let => new Success<PlanModel, GenerationError>(new MapPlan(currentPlan, let)),
+            SelectDependency select => new Success<PlanModel, GenerationError>(new MapPlan(currentPlan, select)),
             MergeDependency merged => Build(
                 merged.Children,
                 merged.DependsOn.Select(name => new LetDependency(name, IdentifierName(name), Array.Empty<string>())).ToArray(),
