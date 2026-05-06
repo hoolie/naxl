@@ -1,4 +1,3 @@
-using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -17,8 +16,9 @@ internal static class NaxlDoParser
         if (memberAccess.Name.Identifier.Text != "Do")
             return null;
 
-        if (!IsNaxlDoMethod(memberAccess, context.SemanticModel))
+        if (!IsNaxlDoMethod(memberAccess))
             return null;
+        // todo: starting from here we can validate
 
         var args = invocation.ArgumentList.Arguments;
         if (args.Count == 0)
@@ -45,7 +45,7 @@ internal static class NaxlDoParser
         if (parsedQuery is null)
             return null;
 
-        var dependencies = Generator.Parse.FromQuerySyntaxClauses(parsedQuery, context.SemanticModel);
+        var dependencies = Parse.FromQuerySyntaxClauses(parsedQuery, context.SemanticModel);
         if (dependencies is null)
             return null;
 
@@ -58,7 +58,6 @@ internal static class NaxlDoParser
 
         return new NaxlDoInvocationModel(
             Invocation: invocation,
-            DoSymbol: doSymbol,
             Lambda: lambdaArg,
             Dependencies: dependencies.ToArray(),
             ContainingType: containingType,
@@ -66,7 +65,7 @@ internal static class NaxlDoParser
             SemanticModel: context.SemanticModel);
     }
 
-    private static bool IsNaxlDoMethod(MemberAccessExpressionSyntax memberAccess, SemanticModel semanticModel)
+    private static bool IsNaxlDoMethod(MemberAccessExpressionSyntax memberAccess)
     {
         if (memberAccess.Expression is not MemberAccessExpressionSyntax containing)
             return false;
@@ -77,10 +76,7 @@ internal static class NaxlDoParser
         if (containing.Expression is not MemberAccessExpressionSyntax ns)
             return false;
 
-        if (ns.Name.Identifier.Text != "Core")
-            return false;
-
-        return true;
+        return ns.Name.Identifier.Text == "Core";
     }
 
     private static ITypeSymbol GetContainingType(InvocationExpressionSyntax invocation, SemanticModel semanticModel)
@@ -104,7 +100,6 @@ internal static class NaxlDoParser
 
 internal sealed record NaxlDoInvocationModel(
     InvocationExpressionSyntax Invocation,
-    IMethodSymbol DoSymbol,
     LambdaExpressionSyntax Lambda,
     ClauseDependencyModel[] Dependencies,
     ITypeSymbol ContainingType,

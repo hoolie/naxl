@@ -3,7 +3,6 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Naxl.Generator;
 
-
 public static class QuerySyntaxClauses
 {
     
