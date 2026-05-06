@@ -1,12 +1,10 @@
 #pragma warning disable NUnit1027
 
 using System.Collections.Immutable;
-using System.IO;
 using System.Reflection;
 using FsCheck;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Naxl.Core;
 using PropertyAttribute = FsCheck.NUnit.PropertyAttribute;
 using Random = System.Random;
@@ -71,17 +69,17 @@ public class GeneratorSemanticPropertyTests
         var sourceCompilation = CSharpCompilation.Create(
             assemblyName: $"GeneratorSemanticSource_{seed}",
             syntaxTrees: [originalSyntaxTree],
-            references: GetMetadataReferences(),
+            references: GeneratorSemanticTestSupport.GetMetadataReferences(),
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
-        var sourceErrors = sourceCompilation.GetDiagnostics().Where(IsError).ToArray();
+        var sourceErrors = sourceCompilation.GetDiagnostics().Where(GeneratorSemanticTestSupport.IsError).ToArray();
         if (sourceErrors.Length > 0)
             throw new InvalidOperationException(
                 model.QueryText + Environment.NewLine + Environment.NewLine +
                 string.Join(Environment.NewLine, sourceErrors.Select(d => d.ToString())));
 
         var semanticModel = sourceCompilation.GetSemanticModel(originalSyntaxTree);
-        var optimizedExpression = BuildOptimizedExpression(originalSyntaxTree, semanticModel);
+        var optimizedExpression = GeneratorSemanticTestSupport.BuildOptimizedExpression(originalSyntaxTree, semanticModel, "Original");
 
         var finalSource = $$"""
         using Naxl.Core;
@@ -102,70 +100,13 @@ public class GeneratorSemanticPropertyTests
         var finalCompilation = CSharpCompilation.Create(
             assemblyName: $"GeneratorSemanticFinal_{seed}_{Guid.NewGuid():N}",
             syntaxTrees: [CSharpSyntaxTree.ParseText(finalSource, parseOptions)],
-            references: GetMetadataReferences(),
+            references: GeneratorSemanticTestSupport.GetMetadataReferences(),
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
         var diagnostics = finalCompilation.GetDiagnostics();
-        var emitErrors = Array.Empty<Diagnostic>();
-
-        using var stream = new MemoryStream();
-        if (diagnostics.All(d => !IsError(d)))
-        {
-            var emitResult = finalCompilation.Emit(stream);
-            emitErrors = emitResult.Diagnostics.Where(IsError).ToArray();
-        }
-
-        var allErrors = diagnostics.Where(IsError).Concat(emitErrors).ToArray();
-        if (allErrors.Length > 0)
-            throw new InvalidOperationException(
-                model.QueryText + Environment.NewLine + Environment.NewLine +
-                optimizedExpression + Environment.NewLine + Environment.NewLine +
-                string.Join(Environment.NewLine, allErrors.Select(d => d.ToString())));
-
-        var assembly = Assembly.Load(stream.ToArray());
+        var assembly = GeneratorSemanticTestSupport.CompileAssembly(finalSource, $"GeneratorSemanticFinal_{seed}_{Guid.NewGuid():N}");
         return new CompiledQueryModel(assembly, model.TypeName, diagnostics);
     }
-
-    private static string BuildOptimizedExpression(SyntaxTree syntaxTree, SemanticModel semanticModel)
-    {
-        var method = syntaxTree.GetRoot().DescendantNodes()
-            .OfType<MethodDeclarationSyntax>()
-            .Single(node => node.Identifier.ValueText == "Original");
-
-        var query = method.ExpressionBody?.Expression as QueryExpressionSyntax;
-        if (query is null)
-            throw new InvalidOperationException("Original method does not contain a query expression body.");
-
-        var clauses = QuerySyntaxClauses.FromQueryExpressionSyntax(query)
-            ?? throw new InvalidOperationException("Could not parse query clauses.");
-
-        var dependencies = Parse.FromQuerySyntaxClauses(clauses, semanticModel)
-            ?? throw new InvalidOperationException("Could not parse dependencies.");
-
-        var optimized = ClauseDependencies.Optimize(dependencies.ToArray());
-        var plan = Plan.Build(optimized, [], new Empty());
-        var (expression, _) = Plan.Render(plan);
-        return expression.NormalizeWhitespace().ToFullString();
-    }
-
-    private static MetadataReference[] GetMetadataReferences()
-    {
-        var tpa = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-            .Split(Path.PathSeparator)
-            .Select(path => MetadataReference.CreateFromFile(path));
-
-        var naxlCore = MetadataReference.CreateFromFile(typeof(Naxl.Core.Naxl).Assembly.Location);
-        var testAssembly = MetadataReference.CreateFromFile(typeof(IntegrationQueries).Assembly.Location);
-
-        return tpa
-            .Append(naxlCore)
-            .Append(testAssembly)
-            .GroupBy(r => ((PortableExecutableReference)r).FilePath, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
-            .ToArray();
-    }
-
-    private static bool IsError(Diagnostic diagnostic) => diagnostic.Severity == DiagnosticSeverity.Error;
 
     private sealed record CompiledQueryModel(
         Assembly Assembly,
@@ -338,33 +279,5 @@ public class GeneratorSemanticPropertyTests
         Berry,
         String,
         Int
-    }
-
-    private sealed class CountingRequestBatchHandler : IRequestBatchHandler
-    {
-        public int RoundTrips { get; private set; }
-
-        public Task ExecuteBatchAsync(
-            IReadOnlyList<IRequest> requests,
-            IRuntime runtime,
-            CancellationToken cancellationToken = default)
-        {
-            RoundTrips++;
-
-            foreach (var request in requests)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                runtime.Add(request, CreateResponse(request));
-            }
-
-            return Task.CompletedTask;
-        }
-
-        private static object CreateResponse(IRequest request) => request switch
-        {
-            IntegrationGetPokemon pokemon => new IntegrationPokemonDto(pokemon.Name.ToUpperInvariant(), pokemon.Name.Length),
-            IntegrationGetBerry berry => new IntegrationBerryDto(berry.Name.ToLowerInvariant(), berry.Name.Length * 10),
-            _ => throw new InvalidOperationException($"Unknown request type '{request.GetType().Name}'.")
-        };
     }
 }
