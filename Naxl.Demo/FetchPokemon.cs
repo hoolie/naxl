@@ -5,22 +5,38 @@ namespace Naxl.Demo;
 
 public class RequestHandler : IRequestBatchHandler
 {
-    public Task ExecuteBatchAsync(IReadOnlyList<IRequest> requests, IRuntime runtime,
+    public Task ExecuteBatchAsync(
+        IReadOnlyList<IRequest> requests,
+        IRuntime runtime,
         CancellationToken cancellationToken = default) =>
-        Task.WhenAll(requests.Select(req => req switch
+        Task.WhenAll(
+            ExecuteBatch(requests, runtime, cancellationToken, PokeApiDemo.FetchAbility, static (GetAbility req) => req.Name),
+            ExecuteBatch(requests, runtime, cancellationToken, PokeApiDemo.FetchSpecies, static (GetSpecies req) => req.Name),
+            ExecuteBatch(requests, runtime, cancellationToken, PokeApiDemo.FetchPokemon, static (GetPokemon req) => req.Name),
+            ExecuteBatch(requests, runtime, cancellationToken, PokeApiDemo.FetchEvolutionChain, static (GetEvolutionChain req) => req.dto),
+            ExecuteBatch(requests, runtime, cancellationToken, PokeApiDemo.FetchTypeInfo, static (GetTypeInfo req) => req.Name));
+
+    private static async Task ExecuteBatch<TRequest, TArg, TResponse>(
+        IReadOnlyList<IRequest> requests,
+        IRuntime runtime,
+        CancellationToken cancellationToken,
+        Func<TArg, Task<TResponse>> fetch,
+        Func<TRequest, TArg> getArgument)
+        where TRequest : class, IRequest<TResponse>
+    {
+        var batch = requests.OfType<TRequest>().ToArray();
+        if (batch.Length == 0)
+            return;
+
+        var responses = await Task.WhenAll(batch.Select(async request =>
         {
-            GetAbility getAbility => PokeApiDemo.FetchAbility(getAbility.Name).Then(object (x) => x ),
-            GetSpecies getSpecies => PokeApiDemo.FetchSpecies(getSpecies.Name).Then(object (x) => x ),
-            GetPokemon getPokemon => PokeApiDemo.FetchPokemon(getPokemon.Name).Then(object (x) => x ),
-            GetEvolutionChain getEvolutionChain => PokeApiDemo.FetchEvolutionChain(getEvolutionChain.dto).Then(object (x) => x ),
-            GetTypeInfo getTypeInfo => PokeApiDemo.FetchTypeInfo(getTypeInfo.Name).Then(object (x) => x ),
-            
-            _ => throw new ArgumentOutOfRangeException(nameof(req))
-        })).Then(res =>
+            cancellationToken.ThrowIfCancellationRequested();
+            return await fetch(getArgument(request)).ConfigureAwait(false);
+        })).ConfigureAwait(false);
+
+        for (var i = 0; i < batch.Length; i++)
         {
-            foreach (var (req, resp) in requests.Zip(res))
-            {
-                runtime.Add(req,resp);
-            }
-        });
+            runtime.Add(batch[i], responses[i]!);
+        }
+    }
 }
