@@ -1,5 +1,9 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 namespace Naxl.Generator;
@@ -18,11 +22,21 @@ internal static class GeneratedMethodRenderer
             : $"{signature.LambdaParameters}, Func<{signature.LambdaParameterType}, {signature.ReturnType}> _expr";
 
         var sb = new StringBuilder();
+        var sourceUsings = new HashSet<string>(
+            invocation.Invocation.SyntaxTree.GetCompilationUnitRoot().Usings
+                .Select(static directive => directive.ToFullString().Trim())
+                .Where(static directive => !string.IsNullOrWhiteSpace(directive)),
+            StringComparer.Ordinal)
+        {
+            "using System;",
+            "using System.Collections.Generic;",
+            "using System.Linq;",
+            "using Naxl.Core;"
+        };
 
-        sb.AppendLine("using System;");
-        sb.AppendLine("using System.Collections.Generic;");
-        sb.AppendLine("using System.Linq;");
-        sb.AppendLine("using Naxl.Core;");
+        foreach (var usingDirective in sourceUsings.OrderBy(static directive => directive))
+            sb.AppendLine(usingDirective);
+
         sb.AppendLine();
 
         sb.AppendLine("namespace System.Runtime.CompilerServices");
