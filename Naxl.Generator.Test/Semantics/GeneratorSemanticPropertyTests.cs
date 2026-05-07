@@ -35,8 +35,8 @@ public class GeneratorSemanticPropertyTests
         var originalHandler = new CountingRequestBatchHandler();
         var optimizedHandler = new CountingRequestBatchHandler();
 
-        var originalResult = Naxl.Core.Runner.Execute(original, originalHandler).GetAwaiter().GetResult();
-        var optimizedResult = Naxl.Core.Runner.Execute(optimized, optimizedHandler).GetAwaiter().GetResult();
+        var originalResult = Core.Runner.Execute(original, originalHandler).GetAwaiter().GetResult();
+        var optimizedResult = Core.Runner.Execute(optimized, optimizedHandler).GetAwaiter().GetResult();
 
         return (optimizedResult == originalResult)
             .ToProperty()
@@ -54,8 +54,8 @@ public class GeneratorSemanticPropertyTests
         var originalHandler = new CountingRequestBatchHandler();
         var optimizedHandler = new CountingRequestBatchHandler();
 
-        Naxl.Core.Runner.Execute(original, originalHandler).GetAwaiter().GetResult();
-        Naxl.Core.Runner.Execute(optimized, optimizedHandler).GetAwaiter().GetResult();
+        Core.Runner.Execute(original, originalHandler).GetAwaiter().GetResult();
+        Core.Runner.Execute(optimized, optimizedHandler).GetAwaiter().GetResult();
 
         return (optimizedHandler.RoundTrips <= originalHandler.RoundTrips)
             .ToProperty()

@@ -47,15 +47,15 @@ public class GeneratorPropertyTests
         var optimized = ClauseDependencies.Optimize(parsed.ToArray());
         var plan = Plan.Build(optimized, [], new Empty()) switch
         {
-            Success<PlanModel, GenerationError> success => success.Value,
-            Failure<PlanModel, GenerationError> failure => throw new InvalidOperationException(
+            Success<PlanModel, ImmutableList<GenerationError>> success => success.Value,
+            Failure<PlanModel, ImmutableList<GenerationError>> failure => throw new InvalidOperationException(
                 model.QueryText + Environment.NewLine + Environment.NewLine +
                 "Parsed:" + Environment.NewLine +
                 string.Join(Environment.NewLine, parsed.Select(DescribeDependency)) + Environment.NewLine + Environment.NewLine +
                 "Optimized:" + Environment.NewLine +
                 string.Join(Environment.NewLine, optimized.Select(DescribeDependency)) + Environment.NewLine + Environment.NewLine +
                 "Planner error:" + Environment.NewLine +
-                failure.Error.Message),
+                string.Join(Environment.NewLine, failure.Error.Select(error => error.Message))),
             _ => throw new InvalidOperationException("Unknown plan result.")
         };
 

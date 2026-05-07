@@ -10,6 +10,26 @@ internal static class Result
     internal static Result<TSuccess, TFailure> Failure<TSuccess, TFailure>(TFailure failure) => new Failure<TSuccess, TFailure>(failure);
     internal static Result<TSuccess, TFailure> Success<TSuccess, TFailure>(TSuccess success) => new Success<TSuccess, TFailure>(success);
 
+    internal static Result<TNextSuccess, TFailure> Bind<TSuccess, TNextSuccess, TFailure>(
+        this Result<TSuccess, TFailure> result,
+        Func<TSuccess, Result<TNextSuccess, TFailure>> next) =>
+        result switch
+        {
+            Success<TSuccess, TFailure> success => next(success.Value),
+            Failure<TSuccess, TFailure> failure => Failure<TNextSuccess, TFailure>(failure.Error),
+            _ => throw new ArgumentOutOfRangeException(nameof(result))
+        };
+
+    internal static Result<TSuccess, TNextFailure> MapError<TSuccess, TFailure, TNextFailure>(
+        this Result<TSuccess, TFailure> result,
+        Func<TFailure, TNextFailure> map) =>
+        result switch
+        {
+            Success<TSuccess, TFailure> success => Success<TSuccess, TNextFailure>(success.Value),
+            Failure<TSuccess, TFailure> failure => Failure<TSuccess, TNextFailure>(map(failure.Error)),
+            _ => throw new ArgumentOutOfRangeException(nameof(result))
+        };
+
     internal static Result<ImmutableList<TSuccess>, ImmutableList<TFailure>> Collect<TSuccess, TFailure>(
         this IEnumerable<Result<TSuccess, TFailure>> results) =>
         results.Aggregate(

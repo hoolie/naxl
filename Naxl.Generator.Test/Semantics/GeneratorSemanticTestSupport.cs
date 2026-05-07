@@ -47,8 +47,8 @@ internal static class GeneratorSemanticTestSupport
         var optimized = ClauseDependencies.Optimize(dependencies.ToArray());
         var plan = Plan.Build(optimized, [], new Empty()) switch
         {
-            Success<PlanModel, GenerationError> success => success.Value,
-            Failure<PlanModel, GenerationError> failure => throw new InvalidOperationException(failure.Error.Message),
+            Success<PlanModel, System.Collections.Immutable.ImmutableList<GenerationError>> success => success.Value,
+            Failure<PlanModel, System.Collections.Immutable.ImmutableList<GenerationError>> failure => throw new InvalidOperationException(string.Join(Environment.NewLine, failure.Error.Select(error => error.Message))),
             _ => throw new InvalidOperationException("Unknown plan result.")
         };
         var (expression, _) = Plan.Render(plan);

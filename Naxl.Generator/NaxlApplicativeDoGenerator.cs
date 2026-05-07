@@ -30,11 +30,12 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
             var optimizedDependencies = ClauseDependencies.Optimize(invocation.Dependencies);
             switch (Plan.Build(optimizedDependencies, [], new Empty()))
             {
-                case Failure<PlanModel, GenerationError> failure:
-                    spc.ReportDiagnostic(failure.Error.ToDiagnostic(invocation.Invocation.GetLocation()));
+                case Failure<PlanModel, System.Collections.Immutable.ImmutableList<GenerationError>> failure:
+                    foreach (var error in failure.Error)
+                        spc.ReportDiagnostic(error.ToDiagnostic(invocation.Invocation.GetLocation()));
                     return;
 
-                case Success<PlanModel, GenerationError> success:
+                case Success<PlanModel, System.Collections.Immutable.ImmutableList<GenerationError>> success:
                     try
                     {
                         var (syntaxTree, _) = Plan.Render(success.Value);

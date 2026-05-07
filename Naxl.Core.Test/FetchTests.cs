@@ -6,7 +6,7 @@ public class FetchTests
 {
     private static IRuntime EmptyRuntime => new InMemoryRuntime();
 
-    [NUnit.Framework.Test]
+    [Test]
     public void Done_returns_value()
     {
         var fetch = Fetch.Done(42);
@@ -15,7 +15,7 @@ public class FetchTests
         Assert.That(((Done<int>)step).Value, Is.EqualTo(42));
     }
 
-    [NUnit.Framework.Test]
+    [Test]
     public void Map_is_identity()
     {
         var fetch = Fetch.Done(1);
@@ -24,7 +24,7 @@ public class FetchTests
         Assert.That(((Done<int>)step).Value, Is.EqualTo(1));
     }
 
-    [NUnit.Framework.Test]
+    [Test]
     public void Map_is_compositional()
     {
         var fetch = Fetch.Done(1);
@@ -40,7 +40,7 @@ public class FetchTests
         Assert.That(composedStep, Is.EqualTo(directStep));
     }
 
-    [NUnit.Framework.Test]
+    [Test]
     public void Bind_satisfies_left_identity()
     {
         Fetch<string> f(int i) => Fetch.Done(i.ToString());
@@ -51,7 +51,7 @@ public class FetchTests
         Assert.That(((Done<string>)step).Value, Is.EqualTo("1"));
     }
 
-    [NUnit.Framework.Test]
+    [Test]
     public void Bind_satisfies_right_identity()
     {
         var fetch = Fetch.Done(1);
@@ -61,7 +61,7 @@ public class FetchTests
         Assert.That(((Done<int>)step).Value, Is.EqualTo(1));
     }
 
-    [NUnit.Framework.Test]
+    [Test]
     public void Bind_is_associative()
     {
         var fetch = Fetch.Done(1);
@@ -77,7 +77,7 @@ public class FetchTests
         Assert.That(leftStep, Is.EqualTo(rightStep));
     }
 
-    [NUnit.Framework.Test]
+    [Test]
     public void Zip_is_functorial()
     {
         var a = Fetch.Done(1);
@@ -88,7 +88,7 @@ public class FetchTests
         Assert.That(((Done<int>)step).Value, Is.EqualTo(3));
     }
 
-    [NUnit.Framework.Test]
+    [Test]
     public void Traverse_collects_results()
     {
         var items = new[] { 1, 2, 3 };
@@ -99,7 +99,7 @@ public class FetchTests
         Assert.That(results, Is.EqualTo(new[] { 2, 4, 6 }));
     }
 
-    [NUnit.Framework.Test]
+    [Test]
     public void Select_is_alias_for_Map()
     {
         var fetch = Fetch.Done(1);
