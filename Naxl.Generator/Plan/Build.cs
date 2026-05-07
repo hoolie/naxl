@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
@@ -15,7 +16,7 @@ static partial class Plan
     )
     {
         if (remaining.Count == 0)
-            return Result<GenerationError>.Success(existingPlan);
+            return Result.Success<PlanModel, GenerationError>(existingPlan);
 
         // find all items with exactly one dependency
         // merge them
@@ -29,7 +30,7 @@ static partial class Plan
             .ToList();
 
         if (ready.Count == 0)
-            return Result<PlanModel>.Failure(new GenerationError(
+            return Result.Failure<PlanModel, GenerationError>(new GenerationError(
                 GeneratorDiagnostics.UnsupportedDependencyGraph,
                 "The query dependencies cannot be planned into an optimized Naxl.Do method."));
 
@@ -38,26 +39,23 @@ static partial class Plan
         // - Projektionen, die auf neue Werte zugreifen, eher später
         var batch = ChooseMaxParallelBatch(ready);
 
-        // todo: this should be an Result extension method named "Collect" that returns an array for all success or an array of failures. feel free to use another name that is better suited.
-        var batchPlans = new List<PlanModel>();
-        foreach (var node in batch)
+        switch (batch
+            .Select(node => BuildAtomic(node, existingPlan))
+            .Collect())
         {
-            switch (BuildAtomic(node, existingPlan))
-            {
-                case Failure<PlanModel, GenerationError> failure:
-                    return failure;
-                case Success<PlanModel, GenerationError> success:
-                    batchPlans.Add(success.Value);
-                    break;
-            }
+            case Failure<ImmutableList<PlanModel>, ImmutableList<GenerationError>> failure:
+                return Result.Failure<PlanModel, GenerationError>(failure.Error.First());
+
+            case Success<ImmutableList<PlanModel>, ImmutableList<GenerationError>> success:
+                var batchPlan = ZipAll(success.Value);
+
+                var newAvailable = available.Union(batch).ToList();
+                var newRemaining = remaining.Except(batch).ToList();
+
+                return Build(newRemaining, newAvailable, batchPlan);
         }
 
-        var batchPlan = ZipAll(batchPlans.ToArray());
-
-        var newAvailable = available.Union(batch).ToList();
-        var newRemaining = remaining.Except(batch).ToList();
-
-        return Build(newRemaining, newAvailable, batchPlan);
+        throw new ArgumentOutOfRangeException(nameof(batch));
     }
 
         
