@@ -113,11 +113,12 @@ public class GeneratorPropertyTests
         if (clauses is null)
             throw new InvalidOperationException("Failed to parse generated query syntax.");
 
-        var dependencies = Parse.FromQuerySyntaxClauses(clauses, semanticModel);
-        if (dependencies is null)
-            throw new InvalidOperationException("Failed to parse generated dependencies.");
-
-        return dependencies;
+        return ClauseDependencies.FromQuerySyntaxClauses(clauses, semanticModel) switch
+        {
+            Success<ImmutableList<ClauseDependencyModel>, ImmutableList<GenerationError>> success => success.Value,
+            Failure<ImmutableList<ClauseDependencyModel>, ImmutableList<GenerationError>> failure => throw new InvalidOperationException(string.Join(Environment.NewLine, failure.Error.Select(error => error.Message))),
+            _ => throw new InvalidOperationException("Unknown parse result.")
+        };
     }
 
     private static ImmutableArray<Diagnostic> CompileRenderedExpression(string renderedExpression)

@@ -3,7 +3,7 @@ using System.Linq;
 
 namespace Naxl.Generator;
 
-internal static class ClauseDependencies
+internal static partial class ClauseDependencies
 {
     public static IReadOnlyList<ClauseDependencyModel> Optimize(ClauseDependencyModel[] dependencies)
     {

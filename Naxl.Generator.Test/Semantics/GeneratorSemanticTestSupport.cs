@@ -41,8 +41,12 @@ internal static class GeneratorSemanticTestSupport
         var clauses = QuerySyntaxClauses.FromQueryExpressionSyntax(query)
             ?? throw new InvalidOperationException($"Could not parse query clauses for '{methodName}'.");
 
-        var dependencies = Parse.FromQuerySyntaxClauses(clauses, semanticModel)
-            ?? throw new InvalidOperationException($"Could not parse dependencies for '{methodName}'.");
+        var dependencies = ClauseDependencies.FromQuerySyntaxClauses(clauses, semanticModel) switch
+        {
+            Success<System.Collections.Immutable.ImmutableList<ClauseDependencyModel>, System.Collections.Immutable.ImmutableList<GenerationError>> success => success.Value,
+            Failure<System.Collections.Immutable.ImmutableList<ClauseDependencyModel>, System.Collections.Immutable.ImmutableList<GenerationError>> failure => throw new InvalidOperationException(string.Join(Environment.NewLine, failure.Error.Select(error => error.Message))),
+            _ => throw new InvalidOperationException($"Could not parse dependencies for '{methodName}'.")
+        };
 
         var optimized = ClauseDependencies.Optimize(dependencies.ToArray());
         var plan = Plan.Build(optimized, [], new Empty()) switch

@@ -21,6 +21,14 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
             if (invocation is null)
                 return;
 
+            if (invocation.ParseErrors.Count > 0)
+            {
+                foreach (var error in invocation.ParseErrors)
+                    spc.ReportDiagnostic(error.ToDiagnostic(invocation.Invocation.GetLocation()));
+
+                return;
+            }
+
             if (!NaxlDoInvocationSignatures.TryCreate(invocation, out var signature, out var diagnostic))
             {
                 spc.ReportDiagnostic(diagnostic!);

@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -45,10 +47,7 @@ internal static class NaxlDoParser
         if (parsedQuery is null)
             return null;
 
-        var dependencies = Parse.FromQuerySyntaxClauses(parsedQuery, context.SemanticModel);
-        if (dependencies is null)
-            return null;
-
+        var dependencies = ClauseDependencies.FromQuerySyntaxClauses(parsedQuery, context.SemanticModel);
         var doSymbol = context.SemanticModel.GetSymbolInfo(memberAccess).Symbol as IMethodSymbol;
         if (doSymbol is null)
             return null;
@@ -59,7 +58,17 @@ internal static class NaxlDoParser
         return new NaxlDoInvocationModel(
             Invocation: invocation,
             Lambda: lambdaArg,
-            Dependencies: dependencies.ToArray(),
+            Dependencies: dependencies switch
+            {
+                Success<ImmutableList<ClauseDependencyModel>, ImmutableList<GenerationError>> success => success.Value.ToArray(),
+                _ => []
+            },
+            ParseErrors: dependencies switch
+            {
+                Success<ImmutableList<ClauseDependencyModel>, ImmutableList<GenerationError>> => [],
+                Failure<ImmutableList<ClauseDependencyModel>, ImmutableList<GenerationError>> failure => failure.Error,
+                _ => []
+            },
             ContainingType: containingType,
             InterceptableLocation: location,
             SemanticModel: context.SemanticModel);
@@ -102,6 +111,7 @@ internal sealed record NaxlDoInvocationModel(
     InvocationExpressionSyntax Invocation,
     LambdaExpressionSyntax Lambda,
     ClauseDependencyModel[] Dependencies,
+    ImmutableList<GenerationError> ParseErrors,
     ITypeSymbol ContainingType,
     InterceptableLocation? InterceptableLocation,
     SemanticModel SemanticModel);

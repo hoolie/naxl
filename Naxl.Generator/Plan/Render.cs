@@ -13,7 +13,7 @@ internal static partial class Plan
         plan switch
         {
             BindPlan bindPlan => RenderBind(bindPlan),
-            Empty empty => throw new NotImplementedException(),
+            Empty => throw new NotImplementedException(),
             MapPlan mapPlan => RenderMap(mapPlan),
             SourcePlan sourcePlan => (
                 sourcePlan.Node.Syntax,
