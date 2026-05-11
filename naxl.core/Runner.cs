@@ -20,33 +20,19 @@ public static class Runner
 
     {
         var runtime = new InMemoryRuntime();
-        var step = program(runtime);
+        var scheduler = new Scheduler<Res>(runtime);
+        scheduler.Enqueue(() => program(runtime));
+
         while (true)
-            switch (step)
-            {
-                case Done<Res>(var value):
-                    return value;
+        {
+            var result = scheduler.RunReady();
+            if (result is Some<Res> completed)
+                return completed.Value;
 
-                case Throw<Res>(var exception):
-                    throw exception;
-
-                case Blocked<Res>(var requests):
-
-
-                    var missingRequests =
-                        requests.Select(request => request.IVar)
-                            .Where(ivar => !ivar.IsCompleted)
-                            .Select(ivar => ivar.Request)
-                            .Distinct()
-                            .ToArray();
-                    await handler.ExecuteBatchAsync(missingRequests, runtime, cancellationToken);
-
-                    step = requests[0].Continuation();
-                    break;
-
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(step));
-            }
+            await scheduler.ExecutePendingRequests(
+                requests => handler.ExecuteBatchAsync(requests, runtime, cancellationToken),
+                cancellationToken);
+        }
     }
 
     /// <summary>
@@ -62,42 +48,114 @@ public static class Runner
         Func<IRequest<T>, Task<T>> fetch)
     {
         var runtime = new InMemoryRuntime();
-        var step = program(runtime);
+        var scheduler = new Scheduler<Res>(runtime);
+        scheduler.Enqueue(() => program(runtime));
+
         while (true)
-            switch (step)
+        {
+            var result = scheduler.RunReady();
+            if (result is Some<Res> completed)
+                return completed.Value;
+
+            await scheduler.ExecutePendingRequests(async requests =>
             {
-                case Done<Res>(var value):
-                    return value;
+                var results = requests.Select(async req =>
+                {
+                    try
+                    {
+                        runtime.Add(req, await fetch((IRequest<T>)req));
+                    }
+                    catch (Exception ex)
+                    {
+                        runtime.Fail(req, ex);
+                    }
+                });
 
-                case Throw<Res>(var exception):
-                    throw exception;
+                await Task.WhenAll(results);
+            });
+        }
+    }
 
-                case Blocked<Res>(var requests):
+    private sealed class Scheduler<Res>(IRuntime runtime)
+    {
+        private readonly Queue<Continuation<Res>> _runQueue = new();
+        private readonly Dictionary<IVar, List<Continuation<Res>>> _waiters = [];
+        private readonly Dictionary<IRequest, IVar> _pendingRequests = [];
 
+        public void Enqueue(Continuation<Res> continuation) => _runQueue.Enqueue(continuation);
 
-                    var results =
-                        requests.Select(request => request.IVar)
-                            .Where(ivar => !ivar.IsCompleted)
-                            .Select(ivar => ivar.Request)
-                            .Distinct()
-                            .Select(async req =>
-                            {
-                                try
-                                {
-                                    runtime.Add(req, await fetch((IRequest<T>)req));
-                                }
-                                catch (Exception ex)
-                                {
-                                    runtime.Fail(req, ex);
-                                }
-                            });
-                    await Task.WhenAll(results);
+        public Option<Res> RunReady()
+        {
+            while (_runQueue.Count > 0)
+            {
+                switch (_runQueue.Dequeue()())
+                {
+                    case Done<Res>(var value):
+                        return new Some<Res>(value);
 
-                    step = requests[0].Continuation();
-                    break;
+                    case Throw<Res>(var exception):
+                        throw exception;
 
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(step));
+                    case Blocked<Res>(var requests):
+                        RegisterBlockedRequests(requests);
+                        break;
+
+                    default:
+                        throw new ArgumentOutOfRangeException();
+                }
             }
+
+            return new None<Res>();
+        }
+
+        public async Task ExecutePendingRequests(
+            Func<IReadOnlyList<IRequest>, Task> execute,
+            CancellationToken cancellationToken = default)
+        {
+            if (_pendingRequests.Count == 0)
+                throw new InvalidOperationException("No runnable computations or pending requests remain.");
+
+            var batch = _pendingRequests.Keys.ToArray();
+            _pendingRequests.Clear();
+
+            await execute(batch);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            foreach (var request in batch)
+            {
+                var ivar = runtime.GetOrAdd(request);
+                if (!ivar.IsCompleted)
+                    throw new InvalidOperationException($"Request '{request}' completed without a value or failure.");
+
+                if (!_waiters.Remove(ivar, out var continuations))
+                    continue;
+
+                foreach (var continuation in continuations)
+                    Enqueue(continuation);
+            }
+        }
+
+        private void RegisterBlockedRequests(IReadOnlyList<BlockedRequest<Res>> requests)
+        {
+            foreach (var request in requests)
+            {
+                if (request.IVar.IsCompleted)
+                {
+                    Enqueue(request.Continuation);
+                    continue;
+                }
+
+                _pendingRequests[request.IVar.Request] = request.IVar;
+
+                if (!_waiters.TryGetValue(request.IVar, out var continuations))
+                {
+                    continuations = [];
+                    _waiters.Add(request.IVar, continuations);
+                }
+
+                continuations.Add(request.Continuation);
+            }
+        }
     }
 }
