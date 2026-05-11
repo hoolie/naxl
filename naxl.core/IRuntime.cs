@@ -28,4 +28,7 @@ public interface IRuntime
     void Fail(IRequest key, Exception exception);
 
     /// <summary>
+    /// Dequeues the next completed request cell, if any.
+    /// </summary>
+    Option<IVar> TakeCompleted();
 }

@@ -122,18 +122,7 @@ public static class Runner
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            foreach (var request in batch)
-            {
-                var ivar = runtime.GetOrAdd(request);
-                if (!ivar.IsCompleted)
-                    throw new InvalidOperationException($"Request '{request}' completed without a value or failure.");
-
-                if (!_waiters.Remove(ivar, out var continuations))
-                    continue;
-
-                foreach (var continuation in continuations)
-                    Enqueue(continuation);
-            }
+            WakeCompleted(batch);
         }
 
         private void RegisterBlockedRequests(IReadOnlyList<BlockedRequest<Res>> requests)
@@ -156,6 +145,26 @@ public static class Runner
 
                 continuations.Add(request.Continuation);
             }
+        }
+
+        private void WakeCompleted(IReadOnlyList<IRequest> batch)
+        {
+            var pendingBatch = new HashSet<IRequest>(batch);
+
+            while (runtime.TakeCompleted() is Some<IVar> completed)
+            {
+                pendingBatch.Remove(completed.Value.Request);
+
+                if (!_waiters.Remove(completed.Value, out var continuations))
+                    continue;
+
+                foreach (var continuation in continuations)
+                    Enqueue(continuation);
+            }
+
+            if (pendingBatch.Count > 0)
+                throw new InvalidOperationException(
+                    $"Requests completed without publishing results: {string.Join(", ", pendingBatch)}.");
         }
     }
 }
