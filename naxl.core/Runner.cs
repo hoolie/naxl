@@ -63,7 +63,7 @@ public static class Runner
                 {
                     try
                     {
-                        runtime.Add(req, await fetch((IRequest<T>)req));
+                        runtime.Succeed(req, await fetch((IRequest<T>)req));
                     }
                     catch (Exception ex)
                     {

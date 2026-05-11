@@ -85,7 +85,7 @@ internal sealed class CountingRequestBatchHandler : IRequestBatchHandler
 
     public Task ExecuteBatchAsync(
         IReadOnlyList<IRequest> requests,
-        IRuntime runtime,
+        IRequestCompletionSink completionSink,
         CancellationToken cancellationToken = default)
     {
         RoundTrips++;
@@ -93,7 +93,7 @@ internal sealed class CountingRequestBatchHandler : IRequestBatchHandler
         foreach (var request in requests)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            runtime.Add(request, CreateResponse(request));
+            completionSink.Succeed(request, CreateResponse(request));
         }
 
         return Task.CompletedTask;

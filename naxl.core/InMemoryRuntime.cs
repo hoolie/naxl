@@ -20,7 +20,7 @@ public class InMemoryRuntime : IRuntime
     }
 
     /// <inheritdoc />
-    public void Add(IRequest key, object? value) => GetOrAdd(key).Succeed(value);
+    public void Succeed(IRequest key, object? value) => GetOrAdd(key).Succeed(value);
 
     /// <inheritdoc />
     public void Fail(IRequest key, Exception exception) => GetOrAdd(key).Fail(exception);
