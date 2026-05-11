@@ -78,11 +78,11 @@ public static class Runner
 
     private sealed class Scheduler<Res>(IRuntime runtime)
     {
-        private readonly Queue<Continuation<Res>> _runQueue = new();
-        private readonly Dictionary<IVar, List<Continuation<Res>>> _waiters = [];
+        private readonly Queue<Job> _runQueue = new();
+        private readonly Dictionary<IVar, List<WaitingJob>> _waiters = [];
         private readonly Dictionary<IRequest, IVar> _pendingRequests = [];
 
-        public void Enqueue(Continuation<Res> continuation) => _runQueue.Enqueue(continuation);
+        public void Enqueue(Continuation<Res> continuation) => _runQueue.Enqueue(new ReadyJob(continuation));
 
         public Option<Res> RunReady()
         {
@@ -137,13 +137,15 @@ public static class Runner
 
                 _pendingRequests[request.IVar.Request] = request.IVar;
 
-                if (!_waiters.TryGetValue(request.IVar, out var continuations))
+                var job = new WaitingJob(request.IVar, request.Continuation);
+
+                if (!_waiters.TryGetValue(request.IVar, out var jobs))
                 {
-                    continuations = [];
-                    _waiters.Add(request.IVar, continuations);
+                    jobs = [];
+                    _waiters.Add(request.IVar, jobs);
                 }
 
-                continuations.Add(request.Continuation);
+                jobs.Add(job);
             }
         }
 
@@ -155,16 +157,31 @@ public static class Runner
             {
                 pendingBatch.Remove(completed.Value.Request);
 
-                if (!_waiters.Remove(completed.Value, out var continuations))
+                if (!_waiters.Remove(completed.Value, out var jobs))
                     continue;
 
-                foreach (var continuation in continuations)
-                    Enqueue(continuation);
+                foreach (var job in jobs)
+                    _runQueue.Enqueue(job.Ready());
             }
 
             if (pendingBatch.Count > 0)
                 throw new InvalidOperationException(
                     $"Requests completed without publishing results: {string.Join(", ", pendingBatch)}.");
+        }
+
+        private abstract record Job
+        {
+            public abstract FetchStep<Res> Resume();
+        }
+
+        private sealed record ReadyJob(Continuation<Res> Continuation) : Job
+        {
+            public override FetchStep<Res> Resume() => Continuation.Resume();
+        }
+
+        private sealed record WaitingJob(IVar IVar, Continuation<Res> Continuation)
+        {
+            public ReadyJob Ready() => new(Continuation);
         }
     }
 }
