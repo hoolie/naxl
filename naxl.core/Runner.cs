@@ -24,15 +24,23 @@ public static class Runner
         scheduler.Enqueue(Continuation.Suspend(() => program(runtime)));
 
         while (true)
-        {
-            var result = scheduler.RunReady();
-            if (result is Some<Res> completed)
-                return completed.Value;
-
-            await scheduler.ExecutePendingRequests(
-                requests => handler.ExecuteBatchAsync(requests, runtime, cancellationToken),
-                cancellationToken);
-        }
+            switch (scheduler.Advance())
+            {
+                case Completed<Res>(var value):
+                    return value;
+                case Dispatching<Res>(var requests):
+                    await scheduler.Dispatch(
+                        requests,
+                        batch => handler.ExecuteBatchAsync(batch, runtime, cancellationToken),
+                        cancellationToken);
+                    break;
+                case Waiting<Res>:
+                    throw new InvalidOperationException("Scheduler is waiting without dispatchable requests.");
+                case Runnable<Res>:
+                    throw new InvalidOperationException("Scheduler has no runnable jobs or pending requests.");
+                default:
+                    throw new ArgumentOutOfRangeException();
+            }
     }
 
     /// <summary>
@@ -52,28 +60,35 @@ public static class Runner
         scheduler.Enqueue(Continuation.Suspend(() => program(runtime)));
 
         while (true)
-        {
-            var result = scheduler.RunReady();
-            if (result is Some<Res> completed)
-                return completed.Value;
-
-            await scheduler.ExecutePendingRequests(async requests =>
+            switch (scheduler.Advance())
             {
-                var results = requests.Select(async req =>
-                {
-                    try
+                case Completed<Res>(var value):
+                    return value;
+                case Dispatching<Res>(var requests):
+                    await scheduler.Dispatch(requests, async batch =>
                     {
-                        runtime.Succeed(req, await fetch((IRequest<T>)req));
-                    }
-                    catch (Exception ex)
-                    {
-                        runtime.Fail(req, ex);
-                    }
-                });
+                        var results = batch.Select(async req =>
+                        {
+                            try
+                            {
+                                runtime.Succeed(req, await fetch((IRequest<T>)req));
+                            }
+                            catch (Exception ex)
+                            {
+                                runtime.Fail(req, ex);
+                            }
+                        });
 
-                await Task.WhenAll(results);
-            });
-        }
+                        await Task.WhenAll(results);
+                    });
+                    break;
+                case Waiting<Res>:
+                    throw new InvalidOperationException("Scheduler is waiting without dispatchable requests.");
+                case Runnable<Res>:
+                    throw new InvalidOperationException("Scheduler has no runnable jobs or pending requests.");
+                default:
+                    throw new ArgumentOutOfRangeException();
+            }
     }
 
     private sealed class Scheduler<Res>(IRuntime runtime)
@@ -84,14 +99,14 @@ public static class Runner
 
         public void Enqueue(Continuation<Res> continuation) => _runQueue.Enqueue(new ReadyJob(continuation));
 
-        public Option<Res> RunReady()
+        public SchedulerState<Res> Advance()
         {
             while (_runQueue.Count > 0)
             {
                 switch (_runQueue.Dequeue().Resume())
                 {
                     case Done<Res>(var value):
-                        return new Some<Res>(value);
+                        return new Completed<Res>(value);
 
                     case Throw<Res>(var exception):
                         throw exception;
@@ -105,24 +120,25 @@ public static class Runner
                 }
             }
 
-            return new None<Res>();
+            return _pendingRequests.Count > 0
+                ? new Dispatching<Res>(_pendingRequests.Keys.ToArray())
+                : _waiters.Count > 0
+                    ? new Waiting<Res>()
+                    : new Runnable<Res>();
         }
 
-        public async Task ExecutePendingRequests(
+        public async Task Dispatch(
+            IReadOnlyList<IRequest> requests,
             Func<IReadOnlyList<IRequest>, Task> execute,
             CancellationToken cancellationToken = default)
         {
-            if (_pendingRequests.Count == 0)
-                throw new InvalidOperationException("No runnable computations or pending requests remain.");
-
-            var batch = _pendingRequests.Keys.ToArray();
             _pendingRequests.Clear();
 
-            await execute(batch);
+            await execute(requests);
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            WakeCompleted(batch);
+            WakeCompleted(requests);
         }
 
         private void RegisterBlockedRequests(IReadOnlyList<BlockedRequest<Res>> requests)
@@ -184,4 +200,14 @@ public static class Runner
             public ReadyJob Ready() => new(Continuation);
         }
     }
+
+    private abstract record SchedulerState<T>;
+
+    private sealed record Runnable<T> : SchedulerState<T>;
+
+    private sealed record Waiting<T> : SchedulerState<T>;
+
+    private sealed record Dispatching<T>(IReadOnlyList<IRequest> Requests) : SchedulerState<T>;
+
+    private sealed record Completed<T>(T Value) : SchedulerState<T>;
 }
