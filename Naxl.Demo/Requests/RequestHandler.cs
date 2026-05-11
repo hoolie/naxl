@@ -28,7 +28,7 @@ public class RequestHandler : IRequestBatchHandler
         if (batch.Length == 0)
             return;
 
-        var responses = await Task.WhenAll(batch.Select(async request =>
+        await Task.WhenAll(batch.Select(async request =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             try

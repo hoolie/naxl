@@ -18,21 +18,7 @@ public static class Fetch
     /// <param name="req">The request to execute.</param>
     /// <returns>A fetch program that resolves to the request response.</returns>
     public static Fetch<T> Request<T>(IRequest<T> req) =>
-        runtime => Runtime.TryGetResult<T>(runtime, req) switch
-        {
-            Some<RequestResult<T>>(RequestSuccess<T> success) => new Done<T>(success.Value),
-            Some<RequestResult<T>>(RequestFailure<T> failure) => new Throw<T>(failure.Exception),
-            None<RequestResult<T>> => new Blocked<T>(
-                new[] { req },
-                () => Runtime.TryGetResult<T>(runtime, req) switch
-                {
-                    Some<RequestResult<T>>(RequestSuccess<T> success) => new Done<T>(success.Value),
-                    Some<RequestResult<T>>(RequestFailure<T> failure) => new Throw<T>(failure.Exception),
-                    _ => throw new ArgumentOutOfRangeException()
-                }),
-
-            _ => throw new ArgumentOutOfRangeException()
-        };
+        runtime => runtime.GetOrAdd(req).Read<T>();
 
     public static Fetch<T> Throw<T>(Exception exception) => _ => new Throw<T>(exception);
 

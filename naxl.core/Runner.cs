@@ -30,16 +30,18 @@ public static class Runner
                 case Throw<Res>(var exception):
                     throw exception;
 
-                case Blocked<Res>(var requests, var continuation):
+                case Blocked<Res>(var requests):
 
 
                     var missingRequests =
-                        requests.Distinct()
-                            .Where(req => runtime.TryGetResult(req) is None<RequestResult>)
+                        requests.Select(request => request.IVar)
+                            .Where(ivar => !ivar.IsCompleted)
+                            .Select(ivar => ivar.Request)
+                            .Distinct()
                             .ToArray();
                     await handler.ExecuteBatchAsync(missingRequests, runtime, cancellationToken);
 
-                    step = continuation();
+                    step = requests[0].Continuation();
                     break;
 
                 default:
@@ -70,11 +72,14 @@ public static class Runner
                 case Throw<Res>(var exception):
                     throw exception;
 
-                case Blocked<Res>(var requests, var continuation):
+                case Blocked<Res>(var requests):
 
 
                     var results =
-                        requests.Distinct().Where(req => runtime.TryGetResult(req) is None<RequestResult>)
+                        requests.Select(request => request.IVar)
+                            .Where(ivar => !ivar.IsCompleted)
+                            .Select(ivar => ivar.Request)
+                            .Distinct()
                             .Select(async req =>
                             {
                                 try
@@ -88,7 +93,7 @@ public static class Runner
                             });
                     await Task.WhenAll(results);
 
-                    step = continuation();
+                    step = requests[0].Continuation();
                     break;
 
                 default:

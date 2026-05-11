@@ -7,6 +7,13 @@ namespace Naxl.Core;
 public interface IRuntime
 {
     /// <summary>
+    /// Gets the shared request cell for a request, creating it if necessary.
+    /// </summary>
+    /// <param name="key">The request to look up.</param>
+    /// <returns>The shared request cell.</returns>
+    IVar GetOrAdd(IRequest key);
+
+    /// <summary>
     /// Stores the resolved value for a request.
     /// </summary>
     /// <param name="key">The request that was resolved.</param>
@@ -21,11 +28,4 @@ public interface IRuntime
     void Fail(IRequest key, Exception exception);
 
     /// <summary>
-    /// Attempts to retrieve a previously stored result for a request.
-    /// </summary>
-    /// <param name="key">The request to look up.</param>
-    /// <returns>
-    /// A populated option when the request has already been resolved; otherwise an empty option.
-    /// </returns>
-    Option<RequestResult> TryGetResult(IRequest key);
 }

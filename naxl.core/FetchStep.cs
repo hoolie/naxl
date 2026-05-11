@@ -10,12 +10,19 @@ namespace Naxl.Core;
 public abstract record FetchStep<Res>;
 
 /// <summary>
-/// A fetch step that cannot continue until the listed requests have been executed.
+/// A request-local continuation for a blocked fetch step.
 /// </summary>
 /// <typeparam name="Res">The eventual result type once the continuation finishes.</typeparam>
+public sealed record BlockedRequest<Res>(
+    IVar IVar,
+    Continuation<Res> Continuation);
+
+/// <summary>
+/// A fetch step that cannot continue until one or more request-local continuations can resume.
+/// </summary>
+/// <typeparam name="Res">The eventual result type once a continuation finishes.</typeparam>
 public sealed record Blocked<Res>(
-    IReadOnlyList<IRequest> Requests,
-    Continuation<Res> Continuation) : FetchStep<Res>;
+    IReadOnlyList<BlockedRequest<Res>> Requests) : FetchStep<Res>;
 
 /// <summary>
 /// A completed fetch step.
@@ -41,7 +48,7 @@ public static class FetchStep
         a switch
         {
             Blocked<A> blocked =>
-                new Blocked<B>(blocked.Requests, () => blocked.Continuation().Map(f)),
+                new Blocked<B>(blocked.Requests.Select(request => request.Map(step => step.Map(f))).ToArray()),
             Done<A>(var value) => new Done<B>(f(value)),
             Throw<A>(var exception) => new Throw<B>(exception),
             _ => throw new ArgumentOutOfRangeException(nameof(a))
@@ -59,8 +66,8 @@ public static class FetchStep
     public static FetchStep<B> Bind<A, B>(this FetchStep<A> a, Func<A, FetchStep<B>> f) =>
         a switch
         {
-            Blocked<A>(var reqs, var cont) =>
-                new Blocked<B>(reqs, () => cont().Bind(f)),
+            Blocked<A>(var requests) =>
+                new Blocked<B>(requests.Select(request => request.Map(step => step.Bind(f))).ToArray()),
             Done<A>(var value) => f(value),
             Throw<A>(var exception) => new Throw<B>(exception),
             _ => throw new ArgumentOutOfRangeException(nameof(a))
@@ -76,8 +83,8 @@ public static class FetchStep
     public static FetchStep<T> Catch<T>(this FetchStep<T> step, Func<Exception, FetchStep<T>> handler) =>
         step switch
         {
-            Blocked<T>(var requests, var continuation) =>
-                new Blocked<T>(requests, () => continuation().Catch(handler)),
+            Blocked<T>(var requests) =>
+                new Blocked<T>(requests.Select(request => request.Map(next => next.Catch(handler))).ToArray()),
             Done<T> done => done,
             Throw<T>(var exception) => handler(exception),
             _ => throw new ArgumentOutOfRangeException(nameof(step))
@@ -101,20 +108,24 @@ public static class FetchStep
             (Throw<A>(var exception), Done<B>) => new Throw<C>(exception),
             (Done<A>, Throw<B>(var exception)) => new Throw<C>(exception),
             (Throw<A>(var exception), Throw<B>) => new Throw<C>(exception),
-            (Throw<A>(var exception), Blocked<B>(var reqs, var cont)) =>
-                new Blocked<C>(reqs, () => cont().Bind<B, C>(_ => new Throw<C>(exception))),
-            (Blocked<A>(var reqs, var cont), Throw<B>(var exception)) =>
-                new Blocked<C>(reqs, () => cont().Bind<A, C>(_ => new Throw<C>(exception))),
-            (Blocked<A>(var reqs, var cont), Done<B>(var _b)) =>
-                new Blocked<C>(reqs, () => cont().Map(_a => f(_a, _b))),
-
-            (Done<A>(var _a), Blocked<B>(var reqs, var cont)) =>
-                new Blocked<C>(reqs, () => cont().Map(_b => f(_a, _b))),
-            (Blocked<A>(var reqsA, var contA), Blocked<B>(var reqsB, var contB)) =>
+            (Throw<A>(var exception), Blocked<B>(var requests)) =>
                 new Blocked<C>(
-                    reqsA.Concat(reqsB).ToArray(),
-                    () => contA().Zip(contB(), f)
-                ),
+                    requests.Select(request => request.Map(step => step.Bind<B, C>(_ => new Throw<C>(exception)))).ToArray()),
+            (Blocked<A>(var requests), Throw<B>(var exception)) =>
+                new Blocked<C>(
+                    requests.Select(request => request.Map(step => step.Bind<A, C>(_ => new Throw<C>(exception)))).ToArray()),
+            (Blocked<A>(var requests), Done<B>(var _b)) =>
+                new Blocked<C>(requests.Select(request => request.Map(step => step.Map(_a => f(_a, _b)))).ToArray()),
+            (Done<A>(var _a), Blocked<B>(var requests)) =>
+                new Blocked<C>(requests.Select(request => request.Map(step => step.Map(_b => f(_a, _b)))).ToArray()),
+            (Blocked<A>(var requestsA), Blocked<B>(var requestsB)) =>
+                new Blocked<C>(
+                    requestsA.Select(request => request.Map(next => next.Zip(b, f)))
+                        .Concat(requestsB.Select(request => request.Map(next => a.Zip(next, f))))
+                        .ToArray()),
             _ => throw new ArgumentOutOfRangeException($"({nameof(a)},{nameof(b)}")
         };
+
+    public static BlockedRequest<B> Map<A, B>(this BlockedRequest<A> request, Func<FetchStep<A>, FetchStep<B>> map) =>
+        new(request.IVar, () => map(request.Continuation()));
 }

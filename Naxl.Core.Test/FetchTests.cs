@@ -168,7 +168,7 @@ public class FetchTests
 
         runtime.Fail(request, exception);
 
-        var resumed = ((Blocked<string>)step).Continuation();
+        var resumed = ((Blocked<string>)step).Requests[0].Continuation();
 
         Assert.That(resumed, Is.EqualTo(new Done<string>("fallback")));
     }
