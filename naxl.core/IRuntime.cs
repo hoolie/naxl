@@ -14,7 +14,7 @@ public interface IRuntime : IRequestCompletionSink
     IVar GetOrAdd(IRequest key);
 
     /// <summary>
-    /// Dequeues the next completed request cell, if any.
+    /// Dequeues the next typed request completion, if any.
     /// </summary>
-    Option<IVar> TakeCompleted();
+    Option<RequestCompletion> TakeCompleted();
 }

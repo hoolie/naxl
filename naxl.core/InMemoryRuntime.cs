@@ -6,7 +6,7 @@ namespace Naxl.Core;
 public class InMemoryRuntime : IRuntime
 {
     private readonly Dictionary<IRequest, IVar> _dict = new();
-    private readonly Queue<IVar> _completed = new();
+    private readonly Queue<RequestCompletion> _completed = new();
 
     /// <inheritdoc />
     public IVar GetOrAdd(IRequest key)
@@ -26,8 +26,8 @@ public class InMemoryRuntime : IRuntime
     public void Fail(IRequest key, Exception exception) => GetOrAdd(key).Fail(exception);
 
     /// <inheritdoc />
-    public Option<IVar> TakeCompleted() =>
+    public Option<RequestCompletion> TakeCompleted() =>
         _completed.Count > 0
-            ? new Some<IVar>(_completed.Dequeue())
-            : new None<IVar>();
+            ? new Some<RequestCompletion>(_completed.Dequeue())
+            : new None<RequestCompletion>();
 }

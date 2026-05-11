@@ -7,10 +7,10 @@ namespace Naxl.Core;
 /// </summary>
 public sealed class IVar
 {
-    private readonly Action<IVar> _onCompleted;
+    private readonly Action<RequestCompletion> _onCompleted;
     private RequestResult? _result;
 
-    public IVar(IRequest request, Action<IVar> onCompleted)
+    public IVar(IRequest request, Action<RequestCompletion> onCompleted)
     {
         Request = request;
         _onCompleted = onCompleted;
@@ -35,6 +35,11 @@ public sealed class IVar
             throw new InvalidOperationException($"Request '{Request}' is already completed.");
 
         _result = result;
-        _onCompleted(this);
+        _onCompleted(result switch
+        {
+            RequestSuccess success => new RequestSucceeded(this, success.Value),
+            RequestFailure failure => new RequestFailed(this, failure.Exception),
+            _ => throw new ArgumentOutOfRangeException(nameof(result))
+        });
     }
 }

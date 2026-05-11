@@ -153,11 +153,11 @@ public static class Runner
         {
             var pendingBatch = new HashSet<IRequest>(batch);
 
-            while (runtime.TakeCompleted() is Some<IVar> completed)
+            while (runtime.TakeCompleted() is Some<RequestCompletion> completed)
             {
                 pendingBatch.Remove(completed.Value.Request);
 
-                if (!_waiters.Remove(completed.Value, out var jobs))
+                if (!_waiters.Remove(completed.Value.IVar, out var jobs))
                     continue;
 
                 foreach (var job in jobs)
