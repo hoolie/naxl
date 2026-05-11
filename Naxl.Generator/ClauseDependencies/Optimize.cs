@@ -5,69 +5,75 @@ namespace Naxl.Generator;
 
 internal static partial class ClauseDependencies
 {
-    public static IReadOnlyList<ClauseDependencyModel> Optimize(ClauseDependencyModel[] dependencies)
+    public static IReadOnlyList<ClauseDependencyModel> Optimize(ClauseDependencyModel[] dependencies) =>
+        FindMergeCandidate(dependencies) switch
+        {
+            ({ } current, { } next) => Optimize([.. dependencies.Where(x => x != current && x != next), Merge(current, next)]),
+            _ => dependencies
+        };
+
+    private static (ClauseDependencyModel current, ClauseDependencyModel next) FindMergeCandidate(
+        IReadOnlyList<ClauseDependencyModel> dependencies)
     {
-        var provider = dependencies
-            .SelectMany(d => ClauseDependency.GetBoundNames(d).Select(boundName => (boundName, d)))
-            .ToDictionary(tpl => tpl.boundName, tpl => tpl.d);
-        return dependencies.Where(node => node.DependsOn.Count == 1 && IsEffectful(node))
-                .Select<ClauseDependencyModel, (ClauseDependencyModel, ClauseDependencyModel)>(node =>
-                    (provider[node.DependsOn[0]], node)
-                )
-                .FirstOrDefault(pair => CanMerge(pair.Item1, pair.Item2, dependencies)) switch
+        var providersByBoundName = dependencies
+            .SelectMany(dependency => ClauseDependency.GetBoundNames(dependency).Select(boundName => (boundName, dependency)))
+            .ToDictionary(x => x.boundName, x => x.dependency);
 
-            {
-                ({ } a, { } b) => Optimize(dependencies.Where(x => x != a && x != b).Append(Merge(a, b))
-                    .ToArray()),
-                _ => dependencies
-            };
+        return dependencies
+            .Where(IsSingleDependencyEffectful)
+            .Select(next => (current: providersByBoundName[next.DependsOn[0]], next))
+            .FirstOrDefault(pair => CanMerge(pair.current, pair.next, dependencies));
     }
-
 
     private static bool CanMerge(
         ClauseDependencyModel current,
         ClauseDependencyModel next,
         IReadOnlyList<ClauseDependencyModel> all)
     {
-        if (!IsEffectful(current) || !IsEffectful(next))
-            return false;
-
         var currentNames = ClauseDependency.GetBoundNames(current);
-        if (currentNames.Length == 0)
-            return false;
+        var nextNames = ClauseDependency.GetBoundNames(next);
 
-        if (next.DependsOn.Count != 1)
-            return false;
-
-        if (!next.DependsOn.All(currentNames.Contains))
-            return false;
-        return all.Where(x => x != next).Where(x => ClauseDependency.DependsOnAny(x, currentNames)).All(dep =>
-            TransitiveDependencies(all, dep).Intersect(ClauseDependency.GetBoundNames(next)).Any());
+        return IsEffectful(current)
+            && IsEffectful(next)
+            && currentNames.Length > 0
+            && next.DependsOn.Count == 1
+            && currentNames.Contains(next.DependsOn[0])
+            && DependentNodes(all, next, currentNames)
+                .All(dependencyNode => TransitiveDependencies(all, dependencyNode).Intersect(nextNames).Any());
     }
 
+    private static IEnumerable<ClauseDependencyModel> DependentNodes(
+        IReadOnlyList<ClauseDependencyModel> dependencies,
+        ClauseDependencyModel next,
+        IReadOnlyList<string> currentNames) =>
+        dependencies
+            .Where(dependency => dependency != next)
+            .Where(dependency => ClauseDependency.DependsOnAny(dependency, currentNames));
 
-    private static IEnumerable<string> TransitiveDependencies(IReadOnlyList<ClauseDependencyModel> deps,
-        ClauseDependencyModel dep) =>
-        dep.DependsOn.Concat(dep.DependsOn.SelectMany(depName =>
-            FindProviders(deps, depName).SelectMany(x => TransitiveDependencies(deps, x))));
+    private static IEnumerable<string> TransitiveDependencies(
+        IReadOnlyList<ClauseDependencyModel> dependencies,
+        ClauseDependencyModel dependency) =>
+        dependency.DependsOn.Concat(
+            dependency.DependsOn.SelectMany(depName =>
+                FindProviders(dependencies, depName).SelectMany(provider => TransitiveDependencies(dependencies, provider))));
 
-    private static IReadOnlyList<ClauseDependencyModel> FindProviders(IReadOnlyList<ClauseDependencyModel> deps,
+    private static IReadOnlyList<ClauseDependencyModel> FindProviders(
+        IReadOnlyList<ClauseDependencyModel> dependencies,
         string boundName) =>
-        deps.Where(x => ClauseDependency.GetBoundNames(x).Contains(boundName)).ToArray();
+        dependencies.Where(dependency => ClauseDependency.GetBoundNames(dependency).Contains(boundName)).ToArray();
 
-    private static ClauseDependencyModel Merge(ClauseDependencyModel clauseDependency,
-        ClauseDependencyModel clauseDependencies1)
-    {
-        return (clauseDependencies: clauseDependency, clauseDependencies1) switch
+    private static ClauseDependencyModel Merge(ClauseDependencyModel current, ClauseDependencyModel next) =>
+        (current, next) switch
         {
-            (MergeDependency a, MergeDependency b) => new MergeDependency(a.Children.Concat(b.Children).ToList(),
-                a.DependsOn),
-            (MergeDependency a, var b) => new MergeDependency([..a.Children, b], a.DependsOn),
-            (var a, MergeDependency b) => new MergeDependency([a, ..b.Children], a.DependsOn),
+            (MergeDependency a, MergeDependency b) => new MergeDependency(a.Children.Concat(b.Children).ToList(), a.DependsOn),
+            (MergeDependency a, var b) => new MergeDependency([.. a.Children, b], a.DependsOn),
+            (var a, MergeDependency b) => new MergeDependency([a, .. b.Children], a.DependsOn),
             var (a, b) => new MergeDependency([a, b], a.DependsOn)
         };
-    }
 
     private static bool IsEffectful(ClauseDependencyModel node) =>
         node is FromDependency or MergeDependency;
+
+    private static bool IsSingleDependencyEffectful(ClauseDependencyModel node) =>
+        node.DependsOn.Count == 1 && IsEffectful(node);
 }
