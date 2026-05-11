@@ -31,12 +31,14 @@ public class RequestHandler : IRequestBatchHandler
         var responses = await Task.WhenAll(batch.Select(async request =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return await fetch(getArgument(request)).ConfigureAwait(false);
+            try
+            {
+                runtime.Add(request, await fetch(getArgument(request)).ConfigureAwait(false));
+            }
+            catch (Exception ex)
+            {
+                runtime.Fail(request, ex);
+            }
         })).ConfigureAwait(false);
-
-        for (var i = 0; i < batch.Length; i++)
-        {
-            runtime.Add(batch[i], responses[i]!);
-        }
     }
 }

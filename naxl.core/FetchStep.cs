@@ -22,6 +22,11 @@ public sealed record Blocked<Res>(
 /// </summary>
 public sealed record Done<Res>(Res Value) : FetchStep<Res>;
 
+/// <summary>
+/// A fetch step that failed with an exception.
+/// </summary>
+public sealed record Throw<Res>(Exception Exception) : FetchStep<Res>;
+
 public static class FetchStep
 {
     /// <summary>
@@ -38,6 +43,7 @@ public static class FetchStep
             Blocked<A> blocked =>
                 new Blocked<B>(blocked.Requests, () => blocked.Continuation().Map(f)),
             Done<A>(var value) => new Done<B>(f(value)),
+            Throw<A>(var exception) => new Throw<B>(exception),
             _ => throw new ArgumentOutOfRangeException(nameof(a))
         };
 
@@ -56,7 +62,25 @@ public static class FetchStep
             Blocked<A>(var reqs, var cont) =>
                 new Blocked<B>(reqs, () => cont().Bind(f)),
             Done<A>(var value) => f(value),
+            Throw<A>(var exception) => new Throw<B>(exception),
             _ => throw new ArgumentOutOfRangeException(nameof(a))
+        };
+
+    /// <summary>
+    /// Recovers from a failed fetch step.
+    /// </summary>
+    /// <typeparam name="T">The result type.</typeparam>
+    /// <param name="step">The step to observe.</param>
+    /// <param name="handler">The recovery continuation for a failure.</param>
+    /// <returns>The recovered or original step.</returns>
+    public static FetchStep<T> Catch<T>(this FetchStep<T> step, Func<Exception, FetchStep<T>> handler) =>
+        step switch
+        {
+            Blocked<T>(var requests, var continuation) =>
+                new Blocked<T>(requests, () => continuation().Catch(handler)),
+            Done<T> done => done,
+            Throw<T>(var exception) => handler(exception),
+            _ => throw new ArgumentOutOfRangeException(nameof(step))
         };
 
     /// <summary>
@@ -74,6 +98,13 @@ public static class FetchStep
         (a, b) switch
         {
             (Done<A>(var _a), Done<B>(var _b)) => new Done<C>(f(_a, _b)),
+            (Throw<A>(var exception), Done<B>) => new Throw<C>(exception),
+            (Done<A>, Throw<B>(var exception)) => new Throw<C>(exception),
+            (Throw<A>(var exception), Throw<B>) => new Throw<C>(exception),
+            (Throw<A>(var exception), Blocked<B>(var reqs, var cont)) =>
+                new Blocked<C>(reqs, () => cont().Bind<B, C>(_ => new Throw<C>(exception))),
+            (Blocked<A>(var reqs, var cont), Throw<B>(var exception)) =>
+                new Blocked<C>(reqs, () => cont().Bind<A, C>(_ => new Throw<C>(exception))),
             (Blocked<A>(var reqs, var cont), Done<B>(var _b)) =>
                 new Blocked<C>(reqs, () => cont().Map(_a => f(_a, _b))),
 

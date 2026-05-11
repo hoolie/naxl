@@ -1,3 +1,5 @@
+using System;
+using System.Threading.Tasks;
 using Naxl.Core;
 
 namespace Naxl.Core.Test;
@@ -5,6 +7,8 @@ namespace Naxl.Core.Test;
 public class FetchTests
 {
     private static IRuntime EmptyRuntime => new InMemoryRuntime();
+
+    private sealed record BrokenRequest(string Name) : IRequest<string>;
 
     [Test]
     public void Done_returns_value()
@@ -107,5 +111,110 @@ public class FetchTests
         var step = mapped(EmptyRuntime);
 
         Assert.That(((Done<string>)step).Value, Is.EqualTo("1"));
+    }
+
+    [Test]
+    public void Request_returns_Throw_when_runtime_contains_failure()
+    {
+        var runtime = new InMemoryRuntime();
+        var request = new BrokenRequest("a");
+        var exception = new InvalidOperationException("boom");
+        runtime.Fail(request, exception);
+
+        var step = Fetch.Request(request)(runtime);
+
+        Assert.That(step, Is.EqualTo(new Throw<string>(exception)));
+    }
+
+    [Test]
+    public void Bind_propagates_failed_requests()
+    {
+        var runtime = new InMemoryRuntime();
+        var request = new BrokenRequest("a");
+        var exception = new InvalidOperationException("boom");
+        runtime.Fail(request, exception);
+
+        var step = Fetch.Request(request)
+            .Bind(Fetch.Done)(runtime);
+
+        Assert.That(step, Is.EqualTo(new Throw<string>(exception)));
+    }
+
+    [Test]
+    public void Catch_recovers_from_cached_failed_request()
+    {
+        var runtime = new InMemoryRuntime();
+        var request = new BrokenRequest("a");
+        var exception = new InvalidOperationException("boom");
+        runtime.Fail(request, exception);
+
+        var step = Fetch.Request(request)
+            .Catch<string, InvalidOperationException>(_ => Fetch.Done("fallback"))(runtime);
+
+        Assert.That(step, Is.EqualTo(new Done<string>("fallback")));
+    }
+
+    [Test]
+    public void Catch_recovers_when_blocked_request_later_fails()
+    {
+        var runtime = new InMemoryRuntime();
+        var request = new BrokenRequest("a");
+        var exception = new InvalidOperationException("boom");
+
+        var step = Fetch.Request(request)
+            .Catch<string, InvalidOperationException>(_ => Fetch.Done("fallback"))(runtime);
+
+        Assert.That(step, Is.TypeOf<Blocked<string>>());
+
+        runtime.Fail(request, exception);
+
+        var resumed = ((Blocked<string>)step).Continuation();
+
+        Assert.That(resumed, Is.EqualTo(new Done<string>("fallback")));
+    }
+
+    [Test]
+    public void Try_captures_failed_request_as_result()
+    {
+        var runtime = new InMemoryRuntime();
+        var request = new BrokenRequest("a");
+        var exception = new InvalidOperationException("boom");
+        runtime.Fail(request, exception);
+
+        var step = Fetch.Request(request).Try()(runtime);
+
+        Assert.That(step, Is.EqualTo(new Done<Result<string, Exception>>(new Failure<string, Exception>(exception))));
+    }
+
+    [Test]
+    public async Task Execute_throws_cached_request_failure()
+    {
+        var request = new BrokenRequest("a");
+        var exception = new InvalidOperationException("boom");
+
+        var thrown = Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await Runner.Execute<string, string>(
+                Fetch.Request(request),
+                req => Equals(req, request)
+                    ? Task.FromException<string>(exception)
+                    : Task.FromResult(string.Empty)));
+
+        Assert.That(thrown, Is.SameAs(exception));
+    }
+
+    [Test]
+    public async Task Execute_returns_fallback_when_Catch_handles_failed_request()
+    {
+        var request = new BrokenRequest("a");
+        var exception = new InvalidOperationException("boom");
+
+        var result = await Runner.Execute<string, string>(
+            Fetch.Request(request)
+                .Catch<string, InvalidOperationException>(_ => Fetch.Done("fallback")),
+            req => Equals(req, request)
+                ? Task.FromException<string>(exception)
+                : Task.FromResult(string.Empty));
+
+        Assert.That(result, Is.EqualTo("fallback"));
     }
 }

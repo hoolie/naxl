@@ -14,11 +14,18 @@ public interface IRuntime
     void Add(IRequest key, object? value);
 
     /// <summary>
+    /// Stores the failure for a request.
+    /// </summary>
+    /// <param name="key">The request that failed.</param>
+    /// <param name="exception">The failure raised while resolving the request.</param>
+    void Fail(IRequest key, Exception exception);
+
+    /// <summary>
     /// Attempts to retrieve a previously stored result for a request.
     /// </summary>
     /// <param name="key">The request to look up.</param>
     /// <returns>
     /// A populated option when the request has already been resolved; otherwise an empty option.
     /// </returns>
-    Option<object?> TryGetResult(IRequest key);
+    Option<RequestResult> TryGetResult(IRequest key);
 }

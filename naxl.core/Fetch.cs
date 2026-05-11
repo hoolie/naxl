@@ -20,17 +20,21 @@ public static class Fetch
     public static Fetch<T> Request<T>(IRequest<T> req) =>
         runtime => Runtime.TryGetResult<T>(runtime, req) switch
         {
-            Some<T> some => new Done<T>(some.Value),
-            None<T> => new Blocked<T>(
+            Some<RequestResult<T>>(RequestSuccess<T> success) => new Done<T>(success.Value),
+            Some<RequestResult<T>>(RequestFailure<T> failure) => new Throw<T>(failure.Exception),
+            None<RequestResult<T>> => new Blocked<T>(
                 new[] { req },
                 () => Runtime.TryGetResult<T>(runtime, req) switch
                 {
-                    Some<T> some => new Done<T>(some.Value),
+                    Some<RequestResult<T>>(RequestSuccess<T> success) => new Done<T>(success.Value),
+                    Some<RequestResult<T>>(RequestFailure<T> failure) => new Throw<T>(failure.Exception),
                     _ => throw new ArgumentOutOfRangeException()
                 }),
 
             _ => throw new ArgumentOutOfRangeException()
         };
+
+    public static Fetch<T> Throw<T>(Exception exception) => _ => new Throw<T>(exception);
 
     /// <summary>
     /// Lifts a pure value into a completed fetch program.
@@ -60,6 +64,41 @@ public static class Fetch
     /// <returns>A composed fetch program.</returns>
     public static Fetch<B> Bind<A, B>(this Fetch<A> a, Func<A, Fetch<B>> f) =>
         runtime => a(runtime).Bind(step => f(step)(runtime));
+
+    /// <summary>
+    /// Recovers from a failed fetch program.
+    /// </summary>
+    /// <typeparam name="T">The result type.</typeparam>
+    /// <param name="fetch">The source fetch program.</param>
+    /// <param name="handler">The recovery continuation for a failure.</param>
+    /// <returns>A fetch program that can recover from a failure.</returns>
+    public static Fetch<T> Catch<T>(this Fetch<T> fetch, Func<Exception, Fetch<T>> handler) =>
+        runtime => fetch(runtime).Catch(exception => handler(exception)(runtime));
+
+    /// <summary>
+    /// Recovers from a failed fetch program when the exception matches the requested type.
+    /// </summary>
+    /// <typeparam name="T">The result type.</typeparam>
+    /// <typeparam name="TException">The exception type to recover from.</typeparam>
+    /// <param name="fetch">The source fetch program.</param>
+    /// <param name="handler">The typed recovery continuation.</param>
+    /// <returns>A fetch program that recovers from matching failures.</returns>
+    public static Fetch<T> Catch<T, TException>(this Fetch<T> fetch, Func<TException, Fetch<T>> handler)
+        where TException : Exception =>
+        fetch.Catch(exception =>
+            exception is TException typed
+                ? handler(typed)
+                : Throw<T>(exception));
+
+    /// <summary>
+    /// Captures a fetch failure into a result value.
+    /// </summary>
+    /// <typeparam name="T">The result type.</typeparam>
+    /// <param name="fetch">The source fetch program.</param>
+    /// <returns>A fetch program that yields either the value or the exception.</returns>
+    public static Fetch<Result<T, Exception>> Try<T>(this Fetch<T> fetch) =>
+        fetch.Map(value => (Result<T, Exception>)new Success<T, Exception>(value))
+            .Catch(error => Done<Result<T, Exception>>(new Failure<T, Exception>(error)));
 
     /// <summary>
     /// Combines two fetch programs applicatively.

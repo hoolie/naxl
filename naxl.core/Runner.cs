@@ -27,12 +27,15 @@ public static class Runner
                 case Done<Res>(var value):
                     return value;
 
+                case Throw<Res>(var exception):
+                    throw exception;
+
                 case Blocked<Res>(var requests, var continuation):
 
 
                     var missingRequests =
                         requests.Distinct()
-                            .Where(req => runtime.TryGetResult(req) is None<object?>)
+                            .Where(req => runtime.TryGetResult(req) is None<RequestResult>)
                             .ToArray();
                     await handler.ExecuteBatchAsync(missingRequests, runtime, cancellationToken);
 
@@ -64,12 +67,25 @@ public static class Runner
                 case Done<Res>(var value):
                     return value;
 
+                case Throw<Res>(var exception):
+                    throw exception;
+
                 case Blocked<Res>(var requests, var continuation):
 
 
                     var results =
-                        requests.Where(req => runtime.TryGetResult(req) is None<T>)
-                            .Select(req => fetch((IRequest<T>)req).Then(resp => runtime.Add(req, resp)));
+                        requests.Distinct().Where(req => runtime.TryGetResult(req) is None<RequestResult>)
+                            .Select(async req =>
+                            {
+                                try
+                                {
+                                    runtime.Add(req, await fetch((IRequest<T>)req));
+                                }
+                                catch (Exception ex)
+                                {
+                                    runtime.Fail(req, ex);
+                                }
+                            });
                     await Task.WhenAll(results);
 
                     step = continuation();

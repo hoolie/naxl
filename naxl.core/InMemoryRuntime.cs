@@ -5,14 +5,17 @@ namespace Naxl.Core;
 /// </summary>
 public class InMemoryRuntime : IRuntime
 {
-    private readonly Dictionary<IRequest, object?> _dict = new();
+    private readonly Dictionary<IRequest, RequestResult> _dict = new();
 
     /// <inheritdoc />
-    public void Add(IRequest key, object? value) => _dict.Add(key, value);
+    public void Add(IRequest key, object? value) => _dict.Add(key, new RequestSuccess(value));
 
     /// <inheritdoc />
-    public Option<object?> TryGetResult(IRequest key) =>
+    public void Fail(IRequest key, Exception exception) => _dict.Add(key, new RequestFailure(exception));
+
+    /// <inheritdoc />
+    public Option<RequestResult> TryGetResult(IRequest key) =>
         _dict.TryGetValue(key, out var value)
-            ? new Some<object?>(value)
-            : new None<object?>();
+            ? new Some<RequestResult>(value)
+            : new None<RequestResult>();
 }
