@@ -21,7 +21,7 @@ public static class Runner
     {
         var runtime = new InMemoryRuntime();
         var scheduler = new Scheduler<Res>(runtime);
-        scheduler.Enqueue(() => program(runtime));
+        scheduler.Enqueue(Continuation.Suspend(() => program(runtime)));
 
         while (true)
         {
@@ -49,7 +49,7 @@ public static class Runner
     {
         var runtime = new InMemoryRuntime();
         var scheduler = new Scheduler<Res>(runtime);
-        scheduler.Enqueue(() => program(runtime));
+        scheduler.Enqueue(Continuation.Suspend(() => program(runtime)));
 
         while (true)
         {
@@ -88,7 +88,7 @@ public static class Runner
         {
             while (_runQueue.Count > 0)
             {
-                switch (_runQueue.Dequeue()())
+                switch (_runQueue.Dequeue().Resume())
                 {
                     case Done<Res>(var value):
                         return new Some<Res>(value);

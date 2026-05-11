@@ -15,7 +15,7 @@ public static class Runtime
         {
             Some<RequestResult<T>>(RequestSuccess<T> success) => new Done<T>(success.Value),
             Some<RequestResult<T>>(RequestFailure<T> failure) => new Throw<T>(failure.Exception),
-            None<RequestResult<T>> => new Blocked<T>([new BlockedRequest<T>(ivar, ivar.Read<T>)]),
+            None<RequestResult<T>> => new Blocked<T>([new BlockedRequest<T>(ivar, Continuation.Suspend(ivar.Read<T>))]),
             _ => throw new ArgumentOutOfRangeException(nameof(ivar))
         };
 }

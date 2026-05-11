@@ -127,5 +127,5 @@ public static class FetchStep
         };
 
     public static BlockedRequest<B> Map<A, B>(this BlockedRequest<A> request, Func<FetchStep<A>, FetchStep<B>> map) =>
-        new(request.IVar, () => map(request.Continuation()));
+        new(request.IVar, request.Continuation.Transform(map));
 }
