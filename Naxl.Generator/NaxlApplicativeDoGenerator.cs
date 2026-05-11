@@ -1,6 +1,6 @@
+using System.Collections.Immutable;
 using System.Text;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Naxl.Generator;
@@ -12,58 +12,56 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
     {
         var naxlDoInvocations =
             context.SyntaxProvider.CreateSyntaxProvider(
-                    static (node, _) => node is InvocationExpressionSyntax,
-                    static (ctx, _) => NaxlDoParser.TryParse(ctx))
-                .Where(static x => x is not null);
+                    static (node, _) => NaxlDoParser.IsCandidate(node),
+                    static (ctx, _) => NaxlDoParser.TryParse(ctx));
 
-        context.RegisterSourceOutput(naxlDoInvocations, static (spc, invocation) =>
+        context.RegisterSourceOutput(naxlDoInvocations, static (spc, parseResult) =>
         {
-            if (invocation is null)
-                return;
+            var generationResult =
+                from parsedInvocation in parseResult
+                from createdSignature in NaxlDoInvocationSignatures.Create(parsedInvocation)
+                from builtPlan in Plan.Build(ClauseDependencies.Optimize(parsedInvocation.Dependencies), [], new Empty())
+                from generatedSource in GenerateSource(parsedInvocation, createdSignature, builtPlan)
+                select generatedSource;
 
-            if (invocation.ParseErrors.Count > 0)
-            {
-                foreach (var error in invocation.ParseErrors)
-                    spc.ReportDiagnostic(error.ToDiagnostic(invocation.Invocation.GetLocation()));
-
-                return;
-            }
-
-            if (!NaxlDoInvocationSignatures.TryCreate(invocation, out var signature, out var diagnostic))
-            {
-                spc.ReportDiagnostic(diagnostic!);
-                return;
-            }
-
-            var optimizedDependencies = ClauseDependencies.Optimize(invocation.Dependencies);
-            switch (Plan.Build(optimizedDependencies, [], new Empty()))
-            {
-                case Failure<PlanModel, System.Collections.Immutable.ImmutableList<GenerationError>> failure:
-                    foreach (var error in failure.Error)
-                        spc.ReportDiagnostic(error.ToDiagnostic(invocation.Invocation.GetLocation()));
-                    return;
-
-                case Success<PlanModel, System.Collections.Immutable.ImmutableList<GenerationError>> success:
-                    try
-                    {
-                        var (syntaxTree, _) = Plan.Render(success.Value);
-                        var generatedBody = syntaxTree.ToFullString();
-
-                        var source = GeneratedMethodRenderer.Render(invocation, signature!, generatedBody);
-                        var fileName = $"{invocation.ContainingType.Name}.{signature!.MethodName}.g.cs";
-
-                        spc.AddSource(fileName, SourceText.From(source, Encoding.UTF8));
-                    }
-                    catch (System.Exception ex)
-                    {
-                        spc.ReportDiagnostic(Diagnostic.Create(
-                            GeneratorDiagnostics.GenerationFailed,
-                            invocation.Invocation.GetLocation(),
-                            ex.Message));
-                    }
-
-                    break;
-            }
+            generationResult.Switch(
+                onSuccess: generatedSource => spc.AddSource(generatedSource.fileName, generatedSource.source),
+                onFailure: errors =>
+                {
+                    foreach (var error in errors)
+                        spc.ReportDiagnostic(error.ToDiagnostic(fallbackLocation: error.Location ?? GetFallbackLocation(parseResult)));
+                });
         });
     }
+
+    private static Result<(string fileName, SourceText source), ImmutableList<GenerationError>> GenerateSource(
+        NaxlDoInvocationModel invocation,
+        NaxlDoInvocationSignature signature,
+        PlanModel plan)
+    {
+        try
+        {
+            var (syntaxTree, _) = Plan.Render(plan);
+            var generatedBody = syntaxTree.ToFullString();
+            var source = GeneratedMethodRenderer.Render(invocation, signature, generatedBody);
+            var fileName = $"{invocation.ContainingType.Name}.{signature.MethodName}.g.cs";
+
+            return Result.Success<(string fileName, SourceText source), ImmutableList<GenerationError>>(
+                (fileName, SourceText.From(source, Encoding.UTF8)));
+        }
+        catch (System.Exception ex)
+        {
+            return Result.Failure<(string fileName, SourceText source), ImmutableList<GenerationError>>(
+                [new GenerationError(GeneratorDiagnostics.GenerationFailed, ex.Message)
+                {
+                    Location = invocation.Invocation.GetLocation()
+                }]);
+        }
+    }
+
+    private static Location? GetFallbackLocation(
+        Result<NaxlDoInvocationModel, ImmutableList<GenerationError>> parseResult) =>
+        parseResult is Success<NaxlDoInvocationModel, ImmutableList<GenerationError>> success
+            ? success.Value.Invocation.GetLocation()
+            : null;
 }

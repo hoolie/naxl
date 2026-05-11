@@ -8,23 +8,25 @@ namespace Naxl.Generator;
 
 internal static class NaxlDoParser
 {
-    public static NaxlDoInvocationModel? TryParse(GeneratorSyntaxContext context)
+    public static bool IsCandidate(SyntaxNode node) =>
+        node is InvocationExpressionSyntax
+        {
+            Expression: MemberAccessExpressionSyntax
+            {
+                Name.Identifier.Text: "Do"
+            } memberAccess
+        }
+        && IsNaxlDoMethod(memberAccess);
+
+    public static Result<NaxlDoInvocationModel, ImmutableList<GenerationError>> TryParse(GeneratorSyntaxContext context)
     {
         var invocation = (InvocationExpressionSyntax)context.Node;
-
-        if (invocation.Expression is not MemberAccessExpressionSyntax memberAccess)
-            return null;
-
-        if (memberAccess.Name.Identifier.Text != "Do")
-            return null;
-
-        if (!IsNaxlDoMethod(memberAccess))
-            return null;
-        // todo: starting from here we can validate
+        var memberAccess = (MemberAccessExpressionSyntax)invocation.Expression;
+        var location = invocation.GetLocation();
 
         var args = invocation.ArgumentList.Arguments;
         if (args.Count == 0)
-            return null;
+            return InvalidInvocation("Naxl.Do(...) requires at least one argument.", location);
 
         LambdaExpressionSyntax? lambdaArg = null;
         if (args.Count == 1)
@@ -37,42 +39,38 @@ internal static class NaxlDoParser
         }
 
         if (lambdaArg is null)
-            return null;
+            return InvalidInvocation("Naxl.Do(...) requires a lambda expression in the supported argument position.", location);
 
         var lambdaBody = lambdaArg.Body;
         if (lambdaBody is not QueryExpressionSyntax queryExpr)
-            return null;
+            return InvalidInvocation("Naxl.Do(...) currently requires a query-expression lambda body.", location);
 
         var parsedQuery = QuerySyntaxClauses.FromQueryExpressionSyntax(queryExpr);
         if (parsedQuery is null)
-            return null;
+            return InvalidInvocation("Could not parse the query-expression body passed to Naxl.Do(...).", location);
 
         var dependencies = ClauseDependencies.FromQuerySyntaxClauses(parsedQuery, context.SemanticModel);
         var doSymbol = context.SemanticModel.GetSymbolInfo(memberAccess).Symbol as IMethodSymbol;
         if (doSymbol is null)
-            return null;
+            return InvalidInvocation("Could not resolve the Naxl.Do(...) method symbol.", location);
 
         var containingType = GetContainingType(invocation, context.SemanticModel);
-        var location = context.SemanticModel.GetInterceptableLocation(invocation);
+        var interceptableLocation = context.SemanticModel.GetInterceptableLocation(invocation);
 
-        return new NaxlDoInvocationModel(
+        return dependencies.Map(parsedDependencies => new NaxlDoInvocationModel(
             Invocation: invocation,
             Lambda: lambdaArg,
-            Dependencies: dependencies switch
-            {
-                Success<ImmutableList<ClauseDependencyModel>, ImmutableList<GenerationError>> success => success.Value.ToArray(),
-                _ => []
-            },
-            ParseErrors: dependencies switch
-            {
-                Success<ImmutableList<ClauseDependencyModel>, ImmutableList<GenerationError>> => [],
-                Failure<ImmutableList<ClauseDependencyModel>, ImmutableList<GenerationError>> failure => failure.Error,
-                _ => []
-            },
+            Dependencies: parsedDependencies.ToArray(),
             ContainingType: containingType,
-            InterceptableLocation: location,
-            SemanticModel: context.SemanticModel);
+            InterceptableLocation: interceptableLocation,
+            SemanticModel: context.SemanticModel));
     }
+
+    private static Result<NaxlDoInvocationModel, ImmutableList<GenerationError>> InvalidInvocation(
+        string message,
+        Location? location = null) =>
+        Result.Failure<NaxlDoInvocationModel, ImmutableList<GenerationError>>(
+            [new GenerationError(GeneratorDiagnostics.InvalidInvocationData, message) { Location = location }]);
 
     private static bool IsNaxlDoMethod(MemberAccessExpressionSyntax memberAccess)
     {
@@ -111,7 +109,6 @@ internal sealed record NaxlDoInvocationModel(
     InvocationExpressionSyntax Invocation,
     LambdaExpressionSyntax Lambda,
     ClauseDependencyModel[] Dependencies,
-    ImmutableList<GenerationError> ParseErrors,
     ITypeSymbol ContainingType,
     InterceptableLocation? InterceptableLocation,
     SemanticModel SemanticModel);

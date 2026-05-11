@@ -20,6 +20,11 @@ internal static class Result
             _ => throw new ArgumentOutOfRangeException(nameof(result))
         };
 
+    internal static Result<TNextSuccess, TFailure> Select<TSuccess, TNextSuccess, TFailure>(
+        this Result<TSuccess, TFailure> result,
+        Func<TSuccess, TNextSuccess> map) =>
+        result.Map(map);
+
     internal static Result<TNextSuccess, TFailure> Bind<TSuccess, TNextSuccess, TFailure>(
         this Result<TSuccess, TFailure> result,
         Func<TSuccess, Result<TNextSuccess, TFailure>> next) =>
@@ -30,6 +35,12 @@ internal static class Result
             _ => throw new ArgumentOutOfRangeException(nameof(result))
         };
 
+    internal static Result<TSelectSuccess, TFailure> SelectMany<TSuccess, TNextSuccess, TSelectSuccess, TFailure>(
+        this Result<TSuccess, TFailure> result,
+        Func<TSuccess, Result<TNextSuccess, TFailure>> bind,
+        Func<TSuccess, TNextSuccess, TSelectSuccess> project) =>
+        result.Bind(value => bind(value).Map(next => project(value, next)));
+
     internal static Result<TSuccess, TNextFailure> MapError<TSuccess, TFailure, TNextFailure>(
         this Result<TSuccess, TFailure> result,
         Func<TFailure, TNextFailure> map) =>
@@ -39,6 +50,24 @@ internal static class Result
             Failure<TSuccess, TFailure> failure => Failure<TSuccess, TNextFailure>(map(failure.Error)),
             _ => throw new ArgumentOutOfRangeException(nameof(result))
         };
+
+    internal static void Switch<TSuccess, TFailure>(
+        this Result<TSuccess, TFailure> result,
+        Action<TSuccess> onSuccess,
+        Action<TFailure> onFailure)
+    {
+        switch (result)
+        {
+            case Success<TSuccess, TFailure> success:
+                onSuccess(success.Value);
+                return;
+            case Failure<TSuccess, TFailure> failure:
+                onFailure(failure.Error);
+                return;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(result));
+        }
+    }
 
     internal static Result<ImmutableList<TSuccess>, ImmutableList<TFailure>> Collect<TSuccess, TFailure>(
         this IEnumerable<Result<TSuccess, TFailure>> results) =>
