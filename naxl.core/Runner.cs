@@ -16,11 +16,12 @@ public static class Runner
     public static async Task<Res> Execute<Res>(
         Fetch<Res> program,
         IRequestBatchHandler handler,
+        Action<FetchSchedulerSnapshot>? observe = null,
         CancellationToken cancellationToken = default)
 
     {
         var runtime = new InMemoryRuntime();
-        var scheduler = new FetchScheduler<Res>(runtime);
+        var scheduler = new FetchScheduler<Res>(runtime, observe);
         scheduler.Enqueue(Continuation.Suspend(() => program(runtime)));
 
         while (true)
@@ -53,10 +54,11 @@ public static class Runner
     /// <returns>The final program result.</returns>
     public static async Task<Res> Execute<Res, T>(
         Fetch<Res> program,
-        Func<IRequest<T>, Task<T>> fetch)
+        Func<IRequest<T>, Task<T>> fetch,
+        Action<FetchSchedulerSnapshot>? observe = null)
     {
         var runtime = new InMemoryRuntime();
-        var scheduler = new FetchScheduler<Res>(runtime);
+        var scheduler = new FetchScheduler<Res>(runtime, observe);
         scheduler.Enqueue(Continuation.Suspend(() => program(runtime)));
 
         while (true)

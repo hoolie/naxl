@@ -1,37 +1,52 @@
 namespace Naxl.Core;
 
-internal sealed class FetchScheduler<Res>(IRuntime runtime)
+internal sealed class FetchScheduler<Res>(IRuntime runtime, Action<FetchSchedulerSnapshot>? observe = null)
 {
     private readonly SchedulerQueues _queues = new();
 
-    public void Enqueue(Continuation<Res> continuation) => _queues.Enqueue(new ReadyJob(continuation));
+    public void Enqueue(Continuation<Res> continuation)
+    {
+        _queues.Enqueue(new ReadyJob(continuation));
+        Report("enqueued");
+    }
 
     public SchedulerState<Res> Advance()
     {
         while (_queues.TryDequeueReady() is { } job)
         {
-            switch (job.Resume())
-            {
-                case Done<Res>(var value):
-                    return new Completed<Res>(value);
+                switch (job.Resume())
+                {
+                    case Done<Res>(var value):
+                        Report("completed");
+                        return new Completed<Res>(value);
 
                 case Throw<Res>(var exception):
                     throw exception;
 
-                case Blocked<Res>(var requests):
-                    RegisterBlockedRequests(requests);
-                    break;
+                    case Blocked<Res>(var requests):
+                        RegisterBlockedRequests(requests);
+                        Report("blocked");
+                        break;
 
                 default:
                     throw new ArgumentOutOfRangeException();
             }
         }
 
-        return _queues.HasPending
-            ? new Dispatching<Res>(_queues.GetPendingBatch())
-            : _queues.HasWaiters
-                ? new Waiting<Res>()
-                : new Runnable<Res>();
+        if (_queues.HasPending)
+        {
+            Report("dispatching");
+            return new Dispatching<Res>(_queues.GetPendingBatch());
+        }
+
+        if (_queues.HasWaiters)
+        {
+            Report("waiting");
+            return new Waiting<Res>();
+        }
+
+        Report("idle");
+        return new Runnable<Res>();
     }
 
     public async Task Dispatch(
@@ -39,6 +54,7 @@ internal sealed class FetchScheduler<Res>(IRuntime runtime)
         Func<IReadOnlyList<IRequest>, Task> execute,
         CancellationToken cancellationToken = default)
     {
+        Report("dispatch-start");
         _queues.ClearPending();
 
         await execute(requests);
@@ -46,6 +62,7 @@ internal sealed class FetchScheduler<Res>(IRuntime runtime)
         cancellationToken.ThrowIfCancellationRequested();
 
         WakeCompleted(requests);
+        Report("dispatch-complete");
     }
 
     private void RegisterBlockedRequests(IReadOnlyList<BlockedRequest<Res>> requests)
@@ -80,6 +97,13 @@ internal sealed class FetchScheduler<Res>(IRuntime runtime)
                 $"Requests completed without publishing results: {string.Join(", ", pendingBatch)}.");
     }
 
+    private void Report(string phase) =>
+        observe?.Invoke(new FetchSchedulerSnapshot(
+            phase,
+            _queues.RunnableJobs,
+            _queues.WaitingCells,
+            _queues.PendingRequests));
+
     private abstract record Job
     {
         public abstract FetchStep<Res> Resume();
@@ -104,6 +128,12 @@ internal sealed class FetchScheduler<Res>(IRuntime runtime)
         public bool HasPending => _pendingRequests.Count > 0;
 
         public bool HasWaiters => _waiters.Count > 0;
+
+        public int RunnableJobs => _runQueue.Count;
+
+        public int WaitingCells => _waiters.Count;
+
+        public int PendingRequests => _pendingRequests.Count;
 
         public void Enqueue(Job job) => _runQueue.Enqueue(job);
 
