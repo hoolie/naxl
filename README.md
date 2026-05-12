@@ -40,10 +40,10 @@ That makes it possible to write code in a direct style while still preserving op
 - [x] fix Roslyn/analyzer version mismatch
 - [x] fix remaining nullable warnings
 - [x] replace generator hard failures with Roslyn diagnostics where appropriate
-- [ ] add Roslyn warnings when `Naxl.Do(...)` arguments do not match the supported shape
-- [ ] add warnings for unsupported query clauses
+- [x] add Roslyn warnings when `Naxl.Do(...)` arguments do not match the supported shape
+- [x] add warnings for unsupported query clauses
 - [ ] add end-to-end tests for invalid `Naxl.Do(...)` shapes
 - [ ] support `Naxl.Do(...)` with more than one parameter
 - [ ] expand supported query shapes
-- [ ] support failing fetches
+- [x] support failing fetches
 - [ ] continue blocked fetches when individual request results arrive instead of waiting for the full batch
