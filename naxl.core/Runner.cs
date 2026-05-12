@@ -22,23 +22,34 @@ public static class Runner
     {
         var runtime = new InMemoryRuntime();
         var scheduler = new FetchScheduler<Res>(runtime, observe);
+        var inFlightDispatches = new List<DispatchHandle>();
         scheduler.Enqueue(Continuation.Suspend(() => program(runtime)));
 
         while (true)
             switch (scheduler.Advance())
             {
                 case Completed<Res>(var value):
+                    await AwaitOutstandingDispatches(inFlightDispatches, scheduler);
                     return value;
                 case Dispatching<Res>(var requests):
-                    await scheduler.Dispatch(
+                    inFlightDispatches.Add(new DispatchHandle(
                         requests,
-                        batch => handler.ExecuteBatchAsync(batch, runtime, cancellationToken),
-                        cancellationToken);
+                        scheduler.StartDispatch(
+                            requests,
+                            batch => handler.ExecuteBatchAsync(batch, runtime, cancellationToken))));
                     break;
                 case Waiting<Res>:
-                    throw new InvalidOperationException("Scheduler is waiting without dispatchable requests.");
+                    if (inFlightDispatches.Count == 0)
+                        throw new InvalidOperationException("Scheduler is waiting without dispatchable requests.");
+
+                    await WaitForActivity(runtime, inFlightDispatches, scheduler, cancellationToken);
+                    break;
                 case Runnable<Res>:
-                    throw new InvalidOperationException("Scheduler has no runnable jobs or pending requests.");
+                    if (inFlightDispatches.Count == 0)
+                        throw new InvalidOperationException("Scheduler has no runnable jobs or pending requests.");
+
+                    await WaitForActivity(runtime, inFlightDispatches, scheduler, cancellationToken);
+                    break;
                 default:
                     throw new ArgumentOutOfRangeException();
             }
@@ -59,38 +70,99 @@ public static class Runner
     {
         var runtime = new InMemoryRuntime();
         var scheduler = new FetchScheduler<Res>(runtime, observe);
+        var inFlightDispatches = new List<DispatchHandle>();
         scheduler.Enqueue(Continuation.Suspend(() => program(runtime)));
 
         while (true)
             switch (scheduler.Advance())
             {
                 case Completed<Res>(var value):
+                    await AwaitOutstandingDispatches(inFlightDispatches, scheduler);
                     return value;
                 case Dispatching<Res>(var requests):
-                    await scheduler.Dispatch(requests, async batch =>
-                    {
-                        var results = batch.Select(async req =>
+                    inFlightDispatches.Add(new DispatchHandle(
+                        requests,
+                        scheduler.StartDispatch(
+                        requests,
+                        async batch =>
                         {
-                            try
+                            var results = batch.Select(async req =>
                             {
-                                runtime.Succeed(req, await fetch((IRequest<T>)req));
-                            }
-                            catch (Exception ex)
-                            {
-                                runtime.Fail(req, ex);
-                            }
-                        });
+                                try
+                                {
+                                    runtime.Succeed(req, await fetch((IRequest<T>)req));
+                                }
+                                catch (Exception ex)
+                                {
+                                    runtime.Fail(req, ex);
+                                }
+                            });
 
-                        await Task.WhenAll(results);
-                    });
+                            await Task.WhenAll(results);
+                        })));
                     break;
                 case Waiting<Res>:
-                    throw new InvalidOperationException("Scheduler is waiting without dispatchable requests.");
+                    if (inFlightDispatches.Count == 0)
+                        throw new InvalidOperationException("Scheduler is waiting without dispatchable requests.");
+
+                    await WaitForActivity(runtime, inFlightDispatches, scheduler, CancellationToken.None);
+                    break;
                 case Runnable<Res>:
-                    throw new InvalidOperationException("Scheduler has no runnable jobs or pending requests.");
+                    if (inFlightDispatches.Count == 0)
+                        throw new InvalidOperationException("Scheduler has no runnable jobs or pending requests.");
+
+                    await WaitForActivity(runtime, inFlightDispatches, scheduler, CancellationToken.None);
+                    break;
                 default:
                     throw new ArgumentOutOfRangeException();
             }
     }
+
+    private static async Task WaitForActivity<Res>(
+        InMemoryRuntime runtime,
+        List<DispatchHandle> inFlightDispatches,
+        FetchScheduler<Res> scheduler,
+        CancellationToken cancellationToken)
+    {
+        var completionTask = runtime.WaitForCompletionAsync(cancellationToken).AsTask();
+        var dispatchTasks = inFlightDispatches.Select(handle => handle.Task).ToArray();
+        var completedTask = await Task.WhenAny([completionTask, .. dispatchTasks]);
+
+        if (completedTask == completionTask)
+            return;
+
+        var completedDispatches = inFlightDispatches
+            .Where(handle => handle.Task.IsCompleted)
+            .ToArray();
+
+        foreach (var dispatch in completedDispatches)
+        {
+            await dispatch.Task;
+            scheduler.CompleteDispatch(dispatch.Requests);
+            inFlightDispatches.Remove(dispatch);
+        }
+    }
+
+    private static async Task AwaitOutstandingDispatches<Res>(
+        List<DispatchHandle> inFlightDispatches,
+        FetchScheduler<Res> scheduler)
+    {
+        while (inFlightDispatches.Count > 0)
+        {
+            await Task.WhenAny(inFlightDispatches.Select(handle => handle.Task));
+            var completedDispatches = inFlightDispatches
+                .Where(handle => handle.Task.IsCompleted)
+                .ToArray();
+
+            foreach (var completed in completedDispatches)
+            {
+                await completed.Task;
+                scheduler.CompleteDispatch(completed.Requests);
+                inFlightDispatches.Remove(completed);
+            }
+        }
+    }
+
+    private sealed record DispatchHandle(IReadOnlyList<IRequest> Requests, Task Task);
 
 }

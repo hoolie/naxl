@@ -12,6 +12,8 @@ internal sealed class FetchScheduler<Res>(IRuntime runtime, Action<FetchSchedule
 
     public SchedulerState<Res> Advance()
     {
+        DrainCompleted();
+
         while (_queues.TryDequeueReady() is { } job)
         {
                 switch (job.Resume())
@@ -49,19 +51,20 @@ internal sealed class FetchScheduler<Res>(IRuntime runtime, Action<FetchSchedule
         return new Runnable<Res>();
     }
 
-    public async Task Dispatch(
+    public Task StartDispatch(
         IReadOnlyList<IRequest> requests,
-        Func<IReadOnlyList<IRequest>, Task> execute,
-        CancellationToken cancellationToken = default)
+        Func<IReadOnlyList<IRequest>, Task> execute)
     {
         Report("dispatch-start");
+        _queues.MarkInFlight(requests);
         _queues.ClearPending();
+        return execute(requests);
+    }
 
-        await execute(requests);
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        WakeCompleted(requests);
+    public void CompleteDispatch(IReadOnlyList<IRequest> requests)
+    {
+        DrainCompleted();
+        EnsureCompleted(requests);
         Report("dispatch-complete");
     }
 
@@ -75,26 +78,30 @@ internal sealed class FetchScheduler<Res>(IRuntime runtime, Action<FetchSchedule
                 continue;
             }
 
-            _queues.MarkPending(request.IVar);
+            if (!_queues.IsInFlight(request.IVar))
+                _queues.MarkPending(request.IVar);
+
             _queues.AddWaiter(new WaitingJob(request.IVar, request.Continuation));
         }
     }
 
-    private void WakeCompleted(IReadOnlyList<IRequest> batch)
+    private void DrainCompleted()
     {
-        var pendingBatch = new HashSet<IRequest>(batch);
-
         while (runtime.TakeCompleted() is Some<RequestCompletion> completed)
         {
-            pendingBatch.Remove(completed.Value.Request);
+            _queues.Complete(completed.Value.IVar);
 
             foreach (var job in _queues.ReleaseWaiters(completed.Value.IVar))
                 _queues.Enqueue(job.Ready());
         }
+    }
 
-        if (pendingBatch.Count > 0)
+    private void EnsureCompleted(IReadOnlyCollection<IRequest> dispatchedRequests)
+    {
+        var stillPending = dispatchedRequests.Where(request => !runtime.GetOrAdd(request).IsCompleted).ToArray();
+        if (stillPending.Length > 0)
             throw new InvalidOperationException(
-                $"Requests completed without publishing results: {string.Join(", ", pendingBatch)}.");
+                $"Requests completed without publishing results: {string.Join(", ", stillPending.Select(static request => request.ToString()))}.");
     }
 
     private void Report(string phase) =>
@@ -123,6 +130,7 @@ internal sealed class FetchScheduler<Res>(IRuntime runtime, Action<FetchSchedule
     {
         private readonly Queue<Job> _runQueue = new();
         private readonly Dictionary<IVar, List<WaitingJob>> _waiters = [];
+        private readonly HashSet<IVar> _inFlightRequests = [];
         private readonly Dictionary<IRequest, IVar> _pendingRequests = [];
 
         public bool HasPending => _pendingRequests.Count > 0;
@@ -144,6 +152,17 @@ internal sealed class FetchScheduler<Res>(IRuntime runtime, Action<FetchSchedule
         public void ClearPending() => _pendingRequests.Clear();
 
         public void MarkPending(IVar ivar) => _pendingRequests[ivar.Request] = ivar;
+
+        public void MarkInFlight(IReadOnlyList<IRequest> requests)
+        {
+            foreach (var request in requests)
+                if (_pendingRequests.TryGetValue(request, out var ivar))
+                    _inFlightRequests.Add(ivar);
+        }
+
+        public bool IsInFlight(IVar ivar) => _inFlightRequests.Contains(ivar);
+
+        public void Complete(IVar ivar) => _inFlightRequests.Remove(ivar);
 
         public void AddWaiter(WaitingJob job)
         {

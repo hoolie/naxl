@@ -17,4 +17,9 @@ public interface IRuntime : IRequestCompletionSink
     /// Dequeues the next typed request completion, if any.
     /// </summary>
     Option<RequestCompletion> TakeCompleted();
+
+    /// <summary>
+    /// Waits until at least one request completion has been published.
+    /// </summary>
+    ValueTask WaitForCompletionAsync(CancellationToken cancellationToken = default);
 }

@@ -12,6 +12,9 @@ public class FetchTests
 
     private sealed record BrokenRequest(string Name) : IRequest<string>;
     private sealed record IntRequest(int Id) : IRequest<int>;
+    private sealed record FirstRequest(string Name) : IRequest<string>;
+    private sealed record SecondRequest(string Name) : IRequest<string>;
+    private sealed record BlockingRequest(string Name) : IRequest<string>;
 
     [Test]
     public void Done_returns_value()
@@ -246,5 +249,59 @@ public class FetchTests
         Assert.That(completions, Has.Length.EqualTo(requests.Length));
         Assert.That(completions.Select(completion => completion.Value.Request), Is.EquivalentTo(requests));
         Assert.That(runtime.TakeCompleted(), Is.TypeOf<None<RequestCompletion>>());
+    }
+
+    [Test]
+    public async Task Execute_continues_when_individual_request_results_arrive()
+    {
+        var handler = new StreamingBatchHandler();
+
+        var program =
+            Fetch.Request(new FirstRequest("first"))
+                .Bind(first => Fetch.Request(new SecondRequest(first + "-next")))
+                .Zip(Fetch.Request(new BlockingRequest("blocker")), (second, _) => second);
+
+        var execution = Runner.Execute(program, handler);
+
+        await handler.SecondRequestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(execution.IsCompleted, Is.False);
+
+        handler.ReleaseBlockingRequest.TrySetResult();
+
+        var result = await execution;
+        Assert.That(result, Is.EqualTo("done:first-next"));
+    }
+
+    private sealed class StreamingBatchHandler : IRequestBatchHandler
+    {
+        public TaskCompletionSource ReleaseBlockingRequest { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource SecondRequestStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task ExecuteBatchAsync(
+            IReadOnlyList<IRequest> requests,
+            IRequestCompletionSink completionSink,
+            CancellationToken cancellationToken = default) =>
+            Task.WhenAll(requests.Select(async request =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                switch (request)
+                {
+                    case FirstRequest first:
+                        completionSink.Succeed(first, first.Name);
+                        break;
+                    case SecondRequest second:
+                        SecondRequestStarted.TrySetResult();
+                        completionSink.Succeed(second, "done:" + second.Name);
+                        break;
+                    case BlockingRequest blocking:
+                        await ReleaseBlockingRequest.Task.WaitAsync(cancellationToken);
+                        completionSink.Succeed(blocking, blocking.Name);
+                        break;
+                    default:
+                        throw new InvalidOperationException($"Unknown request '{request.GetType().Name}'.");
+                }
+            }));
     }
 }

@@ -6,6 +6,7 @@ namespace Naxl.Core;
 public class InMemoryRuntime : IRuntime
 {
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _completionSignal = new(0);
     private readonly Dictionary<IRequest, IVar> _dict = new();
     private readonly Queue<RequestCompletion> _completed = new();
 
@@ -21,6 +22,8 @@ public class InMemoryRuntime : IRuntime
             {
                 lock (_gate)
                     _completed.Enqueue(completed);
+
+                _completionSignal.Release();
             });
 
             _dict.Add(key, ivar);
@@ -42,4 +45,8 @@ public class InMemoryRuntime : IRuntime
                 ? new Some<RequestCompletion>(_completed.Dequeue())
                 : new None<RequestCompletion>();
     }
+
+    /// <inheritdoc />
+    public ValueTask WaitForCompletionAsync(CancellationToken cancellationToken = default) =>
+        new(_completionSignal.WaitAsync(cancellationToken));
 }
