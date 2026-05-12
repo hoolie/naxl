@@ -128,4 +128,10 @@ public static class IntegrationQueries
         let berryName = pokemonDto.Name + "-berry"
         from berryDto in berry(berryName)
         select pokemonDto.Name + ":" + berryDto.Name;
+
+    public static Fetch<string> OriginalSharedPrefix(string pokeName) =>
+        from pokemonDto in pokemon(pokeName)
+        from berryDto in berry(pokemonDto.Name)
+        from berryDto2 in berry(pokemonDto.Name + "-alt")
+        select pokemonDto.Name + ":" + berryDto.Name + ":" + berryDto2.Name;
 }

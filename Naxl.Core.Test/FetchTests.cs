@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Naxl.Core;
 
@@ -9,6 +11,7 @@ public class FetchTests
     private static IRuntime EmptyRuntime => new InMemoryRuntime();
 
     private sealed record BrokenRequest(string Name) : IRequest<string>;
+    private sealed record IntRequest(int Id) : IRequest<int>;
 
     [Test]
     public void Done_returns_value()
@@ -216,5 +219,32 @@ public class FetchTests
                 : Task.FromResult(string.Empty));
 
         Assert.That(result, Is.EqualTo("fallback"));
+    }
+
+    [Test]
+    public async Task InMemoryRuntime_handles_concurrent_completions()
+    {
+        var runtime = new InMemoryRuntime();
+        var requests = Enumerable.Range(0, 200)
+            .Select(id => new IntRequest(id))
+            .ToArray();
+
+        foreach (var request in requests)
+            runtime.GetOrAdd(request);
+
+        await Task.WhenAll(requests.Select(async request =>
+        {
+            await Task.Yield();
+            runtime.Succeed(request, request.Id);
+        }));
+
+        var completions = Enumerable.Range(0, requests.Length)
+            .Select(_ => runtime.TakeCompleted())
+            .OfType<Some<RequestCompletion>>()
+            .ToArray();
+
+        Assert.That(completions, Has.Length.EqualTo(requests.Length));
+        Assert.That(completions.Select(completion => completion.Value.Request), Is.EquivalentTo(requests));
+        Assert.That(runtime.TakeCompleted(), Is.TypeOf<None<RequestCompletion>>());
     }
 }

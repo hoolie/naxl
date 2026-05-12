@@ -16,11 +16,12 @@ public class GeneratorIntegrationTests
         var sample = Sample.Value;
 
         Assert.That(sample.CompilationDiagnostics.Where(GeneratorSemanticTestSupport.IsError), Is.Empty);
-        Assert.That(sample.OptimizedMethodCount, Is.EqualTo(2));
+        Assert.That(sample.OptimizedMethodCount, Is.EqualTo(3));
     }
 
     [TestCase(nameof(IntegrationQueries.OriginalIndependent), "OptimizedIndependent")]
     [TestCase(nameof(IntegrationQueries.OriginalDependent), "OptimizedDependent")]
+    [TestCase(nameof(IntegrationQueries.OriginalSharedPrefix), "OptimizedSharedPrefix")]
     public async Task Optimized_program_matches_original_result(string originalMethod, string optimizedMethod)
     {
         var sample = Sample.Value;
@@ -39,6 +40,7 @@ public class GeneratorIntegrationTests
 
     [TestCase(nameof(IntegrationQueries.OriginalIndependent), "OptimizedIndependent")]
     [TestCase(nameof(IntegrationQueries.OriginalDependent), "OptimizedDependent")]
+    [TestCase(nameof(IntegrationQueries.OriginalSharedPrefix), "OptimizedSharedPrefix")]
     public async Task Optimized_program_makes_same_or_fewer_roundtrips(string originalMethod, string optimizedMethod)
     {
         var sample = Sample.Value;
@@ -77,6 +79,7 @@ public class GeneratorIntegrationTests
         var semanticModel = sourceCompilation.GetSemanticModel(sourceSyntaxTree);
         var optimizedIndependent = GeneratorSemanticTestSupport.BuildOptimizedExpression(sourceSyntaxTree, semanticModel, nameof(IntegrationQueries.OriginalIndependent));
         var optimizedDependent = GeneratorSemanticTestSupport.BuildOptimizedExpression(sourceSyntaxTree, semanticModel, nameof(IntegrationQueries.OriginalDependent));
+        var optimizedSharedPrefix = GeneratorSemanticTestSupport.BuildOptimizedExpression(sourceSyntaxTree, semanticModel, nameof(IntegrationQueries.OriginalSharedPrefix));
 
         var optimizedSource = $$"""
         using Naxl.Core;
@@ -91,6 +94,9 @@ public class GeneratorIntegrationTests
 
             public static Fetch<string> OptimizedDependent(string pokeName) =>
                 {{optimizedDependent}};
+
+            public static Fetch<string> OptimizedSharedPrefix(string pokeName) =>
+                {{optimizedSharedPrefix}};
         }
         """;
 
@@ -102,7 +108,38 @@ public class GeneratorIntegrationTests
 
         var compilationDiagnostics = optimizedCompilation.GetDiagnostics();
         var assembly = GeneratorSemanticTestSupport.CompileAssembly(optimizedSource, "GeneratorIntegrationSample");
-        return new CompiledSample(assembly, compilationDiagnostics, 2);
+        return new CompiledSample(assembly, compilationDiagnostics, 3);
+    }
+
+    [Test]
+    public void Optimized_shared_prefix_query_does_not_duplicate_the_shared_fetch_prefix()
+    {
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var sourceSyntaxTree = CSharpSyntaxTree.ParseText(OriginalQuerySource, parseOptions);
+        var sourceCompilation = CSharpCompilation.Create(
+            assemblyName: "GeneratorIntegrationPrefixCheck",
+            syntaxTrees: [sourceSyntaxTree],
+            references: GeneratorSemanticTestSupport.GetMetadataReferences(),
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var semanticModel = sourceCompilation.GetSemanticModel(sourceSyntaxTree);
+        var optimizedSharedPrefix = GeneratorSemanticTestSupport.BuildOptimizedExpression(sourceSyntaxTree, semanticModel, nameof(IntegrationQueries.OriginalSharedPrefix));
+
+        Assert.That(CountOccurrences(optimizedSharedPrefix, "IntegrationQueries.pokemon(pokeName)"), Is.EqualTo(1), optimizedSharedPrefix);
+    }
+
+    private static int CountOccurrences(string text, string value)
+    {
+        var count = 0;
+        var index = 0;
+
+        while ((index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += value.Length;
+        }
+
+        return count;
     }
 
     private sealed record CompiledSample(
@@ -137,6 +174,12 @@ public class GeneratorIntegrationTests
                 let berryName = pokemonDto.Name + "-berry"
                 from berryDto in IntegrationQueries.berry(berryName)
                 select pokemonDto.Name + ":" + berryDto.Name;
+
+            public static Fetch<string> OriginalSharedPrefix(string pokeName) =>
+                from pokemonDto in IntegrationQueries.pokemon(pokeName)
+                from berryDto in IntegrationQueries.berry(pokemonDto.Name)
+                from berryDto2 in IntegrationQueries.berry(pokemonDto.Name + "-alt")
+                select pokemonDto.Name + ":" + berryDto.Name + ":" + berryDto2.Name;
         }
         """;
 }

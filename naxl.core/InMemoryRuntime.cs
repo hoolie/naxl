@@ -5,18 +5,27 @@ namespace Naxl.Core;
 /// </summary>
 public class InMemoryRuntime : IRuntime
 {
+    private readonly object _gate = new();
     private readonly Dictionary<IRequest, IVar> _dict = new();
     private readonly Queue<RequestCompletion> _completed = new();
 
     /// <inheritdoc />
     public IVar GetOrAdd(IRequest key)
     {
-        if (_dict.TryGetValue(key, out var ivar))
-            return ivar;
+        lock (_gate)
+        {
+            if (_dict.TryGetValue(key, out var ivar))
+                return ivar;
 
-        ivar = new IVar(key, completed => _completed.Enqueue(completed));
-        _dict.Add(key, ivar);
-        return ivar;
+            ivar = new IVar(key, completed =>
+            {
+                lock (_gate)
+                    _completed.Enqueue(completed);
+            });
+
+            _dict.Add(key, ivar);
+            return ivar;
+        }
     }
 
     /// <inheritdoc />
@@ -26,8 +35,11 @@ public class InMemoryRuntime : IRuntime
     public void Fail(IRequest key, Exception exception) => GetOrAdd(key).Fail(exception);
 
     /// <inheritdoc />
-    public Option<RequestCompletion> TakeCompleted() =>
-        _completed.Count > 0
-            ? new Some<RequestCompletion>(_completed.Dequeue())
-            : new None<RequestCompletion>();
+    public Option<RequestCompletion> TakeCompleted()
+    {
+        lock (_gate)
+            return _completed.Count > 0
+                ? new Some<RequestCompletion>(_completed.Dequeue())
+                : new None<RequestCompletion>();
+    }
 }

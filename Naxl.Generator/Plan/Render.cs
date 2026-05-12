@@ -28,53 +28,75 @@ internal static partial class Plan
     private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderBind(BindPlan bindPlan)
     {
         var (inputSyntax, inputScope) = Render(bindPlan.Input);
+        return RenderBindFromInput(inputSyntax, inputScope, bindPlan.BindNode);
+    }
 
-        var carrierName = inputScope.Count == 1
-            ? inputScope.Keys.Single()
-            : "ctx";
 
-        var lambdaScope = inputScope.Count == 1
-            ? new Dictionary<string, string>
-            {
-                { inputScope.Keys.Single(), carrierName }
-            }
-            : inputScope.ToDictionary(kvp => kvp.Key, kvp => $"{carrierName}.{kvp.Key}");
+    private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderMap(MapPlan mapPlan)
+    {
+        var (inputSyntax, inputScope) = Render(mapPlan.Input);
+        return RenderMapFromInput(inputSyntax, inputScope, mapPlan.MapNode);
+    }
 
-        var boundSyntax = Rewrite(bindPlan.BindNode.Syntax, lambdaScope);
+    private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderZip(ZipPlan zipPlan)
+    {
+        if (TryRenderSharedInputZip(zipPlan, out var sharedInputZip))
+            return sharedInputZip;
 
-        var mapParam = bindPlan.BindNode.BoundName;
+        var (leftSyntax, leftScope) = Render(zipPlan.Left);
+        var (rightSyntax, rightScope) = Render(zipPlan.Right);
 
-        var members = new List<AnonymousObjectMemberDeclaratorSyntax>();
+        return CreateZipExpression(leftSyntax, leftScope, rightSyntax, rightScope);
+    }
 
-        foreach (var kvp in lambdaScope)
-            members.Add(
-                AnonymousObjectMemberDeclarator(
-                    NameEquals(IdentifierName(kvp.Key)),
-                    ParseExpression(kvp.Value)));
+    private static bool TryRenderSharedInputZip(
+        ZipPlan zipPlan,
+        out (ExpressionSyntax Syntax, Dictionary<string, string> Scope) result)
+    {
+        if (zipPlan.Left is not BindPlan left
+            || zipPlan.Right is not BindPlan right
+            || !Equals(left.Input, right.Input))
+        {
+            result = default;
+            return false;
+        }
 
-        members.Add(
-            AnonymousObjectMemberDeclarator(
-                IdentifierName(mapParam)));
+        var (inputSyntax, inputScope) = Render(left.Input);
+        var carrierName = GetCarrierName(inputScope);
+        var lambdaScope = CreateLambdaScope(inputScope, carrierName);
 
-        var projection =
-            AnonymousObjectCreationExpression(
-                SeparatedList(members));
+        var (leftBranchSyntax, leftBranchScope) = RenderBoundBranch(lambdaScope, inputScope, left.BindNode);
+        var (rightBranchSyntax, rightBranchScope) = RenderBoundBranch(lambdaScope, inputScope, right.BindNode);
+        var (zipBody, zipScope) = CreateZipExpression(leftBranchSyntax, leftBranchScope, rightBranchSyntax, rightBranchScope);
 
-        var mapLambda =
+        var bindLambda =
             SimpleLambdaExpression(
-                Parameter(Identifier(mapParam)),
-                projection);
+                Parameter(Identifier(carrierName)),
+                zipBody);
 
-        var mapCall =
+        var bindCall =
             InvocationExpression(
                     MemberAccessExpression(
                         SyntaxKind.SimpleMemberAccessExpression,
-                        ParenthesizeIfNeeded(boundSyntax),
-                        IdentifierName("Map")))
+                        ParenthesizeIfNeeded(inputSyntax),
+                        IdentifierName("Bind")))
                 .WithArgumentList(
                     ArgumentList(
                         SingletonSeparatedList(
-                            Argument(mapLambda))));
+                            Argument(bindLambda))));
+
+        result = (bindCall, zipScope);
+        return true;
+    }
+
+    private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderBindFromInput(
+        ExpressionSyntax inputSyntax,
+        Dictionary<string, string> inputScope,
+        FromDependency bindNode)
+    {
+        var carrierName = GetCarrierName(inputScope);
+        var lambdaScope = CreateLambdaScope(inputScope, carrierName);
+        var (mapCall, resultScope) = RenderBoundBranch(lambdaScope, inputScope, bindNode);
 
         var bindLambda =
             SimpleLambdaExpression(
@@ -92,49 +114,55 @@ internal static partial class Plan
                         SingletonSeparatedList(
                             Argument(bindLambda))));
 
-        var resultScope = new Dictionary<string, string>();
-        foreach (var key in inputScope.Keys)
-            resultScope[key] = key;
-
-        resultScope[bindPlan.BindNode.BoundName] = bindPlan.BindNode.BoundName;
-
         return (bindCall, resultScope);
     }
 
-
-    private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderMap(MapPlan mapPlan)
+    private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderBoundBranch(
+        Dictionary<string, string> lambdaScope,
+        Dictionary<string, string> inputScope,
+        FromDependency bindNode)
     {
-        var (inputSyntax, inputScope) = Render(mapPlan.Input);
+        var boundSyntax = Rewrite(bindNode.Syntax, lambdaScope);
+        var mapParam = bindNode.BoundName;
 
-        var carrierName = inputScope.Count == 1
-            ? inputScope.Keys.Single()
-            : "ctx";
+        var projection = CreateAnonymousProjection(lambdaScope, mapParam, IdentifierName(mapParam));
 
-        var lambdaScope = inputScope.Count == 1
-            ? new Dictionary<string, string>
-            {
-                { inputScope.Keys.Single(), carrierName }
-            }
-            : inputScope.ToDictionary(kvp => kvp.Key, kvp => $"{carrierName}.{kvp.Key}");
+        var mapLambda =
+            SimpleLambdaExpression(
+                Parameter(Identifier(mapParam)),
+                projection);
 
-        var body = Rewrite(mapPlan.MapNode.Syntax, lambdaScope);
+        var mapCall =
+            InvocationExpression(
+                    MemberAccessExpression(
+                        SyntaxKind.SimpleMemberAccessExpression,
+                        ParenthesizeIfNeeded(boundSyntax),
+                        IdentifierName("Map")))
+                .WithArgumentList(
+                    ArgumentList(
+                        SingletonSeparatedList(
+                            Argument(mapLambda))));
 
-        if (mapPlan.MapNode is LetDependency letClause)
+        var resultScope = new Dictionary<string, string>(inputScope)
         {
-            var members = new List<AnonymousObjectMemberDeclaratorSyntax>();
+            [bindNode.BoundName] = bindNode.BoundName
+        };
 
-            foreach (var kvp in lambdaScope)
-                members.Add(
-                    AnonymousObjectMemberDeclarator(
-                        NameEquals(IdentifierName(kvp.Key)),
-                        ParseExpression(kvp.Value)));
+        return (mapCall, resultScope);
+    }
 
-            members.Add(
-                AnonymousObjectMemberDeclarator(
-                    NameEquals(IdentifierName(letClause.BoundName)),
-                    body));
+    private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderMapFromInput(
+        ExpressionSyntax inputSyntax,
+        Dictionary<string, string> inputScope,
+        ProjectionDependency mapNode)
+    {
+        var carrierName = GetCarrierName(inputScope);
+        var lambdaScope = CreateLambdaScope(inputScope, carrierName);
+        var body = Rewrite(mapNode.Syntax, lambdaScope);
 
-            var projection = AnonymousObjectCreationExpression(SeparatedList(members));
+        if (mapNode is LetDependency letClause)
+        {
+            var projection = CreateAnonymousProjection(lambdaScope, letClause.BoundName, body);
 
             var letLambda =
                 SimpleLambdaExpression(
@@ -175,13 +203,16 @@ internal static partial class Plan
                     ArgumentList(
                         SingletonSeparatedList(
                             Argument(mapLambda))));
+
         return (mapCall, new Dictionary<string, string>(inputScope));
     }
 
-    private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderZip(ZipPlan zipPlan)
+    private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) CreateZipExpression(
+        ExpressionSyntax leftSyntax,
+        Dictionary<string, string> leftScope,
+        ExpressionSyntax rightSyntax,
+        Dictionary<string, string> rightScope)
     {
-        var (leftSyntax, leftScope) = Render(zipPlan.Left);
-        var (rightSyntax, rightScope) = Render(zipPlan.Right);
 
         var leftParam = leftScope.Count == 1
             ? leftScope.Keys.Single()
@@ -254,6 +285,40 @@ internal static partial class Plan
                 resultScope[key] = key;
 
         return (zipCall, resultScope);
+    }
+
+    private static string GetCarrierName(Dictionary<string, string> scope) =>
+        scope.Count == 1
+            ? scope.Keys.Single()
+            : "ctx";
+
+    private static Dictionary<string, string> CreateLambdaScope(Dictionary<string, string> inputScope, string carrierName) =>
+        inputScope.Count == 1
+            ? new Dictionary<string, string>
+            {
+                { inputScope.Keys.Single(), carrierName }
+            }
+            : inputScope.ToDictionary(kvp => kvp.Key, kvp => $"{carrierName}.{kvp.Key}");
+
+    private static AnonymousObjectCreationExpressionSyntax CreateAnonymousProjection(
+        IReadOnlyDictionary<string, string> scope,
+        string extraName,
+        ExpressionSyntax extraExpression)
+    {
+        var members = new List<AnonymousObjectMemberDeclaratorSyntax>();
+
+        foreach (var kvp in scope)
+            members.Add(
+                AnonymousObjectMemberDeclarator(
+                    NameEquals(IdentifierName(kvp.Key)),
+                    ParseExpression(kvp.Value)));
+
+        members.Add(
+            AnonymousObjectMemberDeclarator(
+                NameEquals(IdentifierName(extraName)),
+                extraExpression));
+
+        return AnonymousObjectCreationExpression(SeparatedList(members));
     }
 
     private static ExpressionSyntax Rewrite(ExpressionSyntax syntax, Dictionary<string, string> scope)
