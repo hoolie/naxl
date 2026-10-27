@@ -1,3 +1,5 @@
+using Naxl.Core.Utils;
+
 namespace Naxl.Core;
 
 public static class Runtime

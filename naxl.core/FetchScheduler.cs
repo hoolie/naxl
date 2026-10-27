@@ -1,3 +1,5 @@
+using Naxl.Core.Utils;
+
 namespace Naxl.Core;
 
 internal sealed class FetchScheduler<Res>(IRuntime runtime, Action<FetchSchedulerSnapshot>? observe = null)

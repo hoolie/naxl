@@ -1,5 +1,6 @@
 using System;
 using Naxl.Core;
+using Naxl.Core.Utils;
 using NUnit.Framework;
 
 namespace Naxl.Core.Test;

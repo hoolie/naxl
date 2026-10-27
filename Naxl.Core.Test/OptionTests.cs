@@ -1,4 +1,5 @@
 using Naxl.Core;
+using Naxl.Core.Utils;
 
 namespace Naxl.Core.Test;
 

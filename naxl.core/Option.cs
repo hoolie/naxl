@@ -1,6 +1,6 @@
 using System;
 
-namespace Naxl.Core;
+namespace Naxl.Core.Utils;
 
 public abstract record Option<T>;
 
