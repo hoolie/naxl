@@ -10,8 +10,7 @@ internal sealed record NaxlDoInvocationSignature(
     string MethodName,
     string OptimizedMethodName,
     string ReturnType,
-    string LambdaParameterType,
-    string LambdaParameters);
+    string InterceptorParameters);
 
 internal static class NaxlDoInvocationSignatures
 {
@@ -25,8 +24,7 @@ internal static class NaxlDoInvocationSignatures
                 MethodName: methodName,
                 OptimizedMethodName: methodName + "_Optimized",
                 ReturnType: GetReturnType(invocation),
-                LambdaParameterType: GetLambdaParameterType(invocation),
-                LambdaParameters: GetLambdaParameters(invocation.Lambda)));
+                InterceptorParameters: GetInterceptorParameters(invocation)));
         }
         catch (InvalidOperationException ex)
         {
@@ -74,21 +72,15 @@ internal static class NaxlDoInvocationSignatures
             ?? throw new InvalidOperationException("Unable to determine generated method return type");
     }
 
-    private static string GetLambdaParameters(LambdaExpressionSyntax lambda) =>
-        string.Join(
-            ", ",
-            GetParameters(lambda).Select(static p => $"{(p.Type?.ToString() ?? "string")} {p.Identifier.Text}"));
+    private static string GetInterceptorParameters(NaxlDoInvocationModel invocation)
+    {
+        var capturedParameters = invocation.CapturedArguments
+            .Select((argument, index) => $"{GetArgumentType(invocation, argument)} {GetArgumentName(argument, index)}");
 
-    private static string GetLambdaParameterType(NaxlDoInvocationModel invocation) =>
-        invocation.Lambda switch
-        {
-            SimpleLambdaExpressionSyntax { Parameter.Type: { } type } => type.ToString(),
-            SimpleLambdaExpressionSyntax => InferTypeFromFirstArgument(invocation),
-            ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters.Count: > 0 } parenthesized
-                when parenthesized.ParameterList.Parameters[0].Type is { } type => type.ToString(),
-            ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters.Count: > 0 } => InferTypeFromFirstArgument(invocation),
-            _ => throw new InvalidOperationException("Lambda parameter type not specified")
-        };
+        var delegateParameter = $"{GetDelegateType(invocation)} _expr";
+
+        return string.Join(", ", capturedParameters.Append(delegateParameter));
+    }
 
     private static SeparatedSyntaxList<ParameterSyntax> GetParameters(LambdaExpressionSyntax lambda) =>
         lambda switch
@@ -98,14 +90,46 @@ internal static class NaxlDoInvocationSignatures
             _ => default
         };
 
-    private static string InferTypeFromFirstArgument(NaxlDoInvocationModel invocation)
+    private static string GetDelegateType(NaxlDoInvocationModel invocation)
     {
-        var firstArgument = invocation.Invocation.ArgumentList.Arguments.FirstOrDefault();
-        var firstArgumentType = firstArgument is null
-            ? null
-            : invocation.SemanticModel.GetTypeInfo(firstArgument.Expression).Type;
+        var parameterTypes = GetLambdaParameterTypes(invocation);
+        var returnType = GetReturnType(invocation);
 
-        return firstArgumentType?.ToString()
+        return parameterTypes.Length == 0
+            ? $"Func<{returnType}>"
+            : $"Func<{string.Join(", ", parameterTypes.Append(returnType))}>";
+    }
+
+    private static ImmutableArray<string> GetLambdaParameterTypes(NaxlDoInvocationModel invocation)
+    {
+        var parameters = GetParameters(invocation.Lambda);
+        var capturedArguments = invocation.CapturedArguments;
+
+        if (parameters.Count != capturedArguments.Count)
+            throw new InvalidOperationException("Naxl.Do(...) requires the lambda to declare the same number of parameters as the captured arguments.");
+
+        var builder = ImmutableArray.CreateBuilder<string>(parameters.Count);
+        for (var i = 0; i < parameters.Count; i++)
+        {
+            builder.Add(parameters[i].Type?.ToString() ?? GetArgumentType(invocation, capturedArguments[i]));
+        }
+
+        return builder.MoveToImmutable();
+    }
+
+    private static string GetArgumentType(NaxlDoInvocationModel invocation, ArgumentSyntax argument)
+    {
+        var type = invocation.SemanticModel.GetTypeInfo(argument.Expression).ConvertedType
+            ?? invocation.SemanticModel.GetTypeInfo(argument.Expression).Type;
+
+        return type?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
             ?? throw new InvalidOperationException("Cannot infer lambda parameter type from arguments");
     }
+
+    private static string GetArgumentName(ArgumentSyntax argument, int index) =>
+        argument.Expression switch
+        {
+            IdentifierNameSyntax identifier => identifier.Identifier.Text,
+            _ => $"arg{index + 1}"
+        };
 }

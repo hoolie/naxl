@@ -16,9 +16,7 @@ internal static class GeneratedMethodRenderer
     {
         var containingNamespace = invocation.ContainingType.ContainingNamespace?.ToDisplayString();
         var containingTypeName = invocation.ContainingType.Name;
-        var interceptorParams = string.IsNullOrWhiteSpace(signature.LambdaParameters)
-            ? $"Func<{signature.LambdaParameterType}, {signature.ReturnType}> _expr"
-            : $"{signature.LambdaParameters}, Func<{signature.LambdaParameterType}, {signature.ReturnType}> _expr";
+        var interceptorParams = signature.InterceptorParameters;
 
         var sb = new StringBuilder();
         var sourceUsings = new HashSet<string>(

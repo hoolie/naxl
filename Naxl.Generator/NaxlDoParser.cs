@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Linq;
+using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -8,6 +9,8 @@ namespace Naxl.Generator;
 
 internal static class NaxlDoParser
 {
+    private const int MaxCapturedArgumentCount = 10;
+
     public static bool IsCandidate(SyntaxNode node) =>
         node is InvocationExpressionSyntax
         {
@@ -28,18 +31,13 @@ internal static class NaxlDoParser
         if (args.Count == 0)
             return InvalidInvocation("Naxl.Do(...) requires at least one argument.", location);
 
-        LambdaExpressionSyntax? lambdaArg = null;
-        if (args.Count == 1)
-        {
-            lambdaArg = args[0].Expression as LambdaExpressionSyntax;
-        }
-        else if (args.Count == 2)
-        {
-            lambdaArg = args[1].Expression as LambdaExpressionSyntax;
-        }
+        if (args.Count > MaxCapturedArgumentCount + 1)
+            return InvalidInvocation($"Naxl.Do(...) supports at most {MaxCapturedArgumentCount} captured arguments before the lambda.", location);
+
+        var lambdaArg = args[args.Count - 1].Expression as LambdaExpressionSyntax;
 
         if (lambdaArg is null)
-            return InvalidInvocation("Naxl.Do(...) requires a lambda expression in the supported argument position.", location);
+            return InvalidInvocation("Naxl.Do(...) requires the final argument to be a lambda expression.", location);
 
         var lambdaBody = lambdaArg.Body;
         if (lambdaBody is not QueryExpressionSyntax queryExpr)
@@ -111,4 +109,8 @@ internal sealed record NaxlDoInvocationModel(
     ClauseDependencyModel[] Dependencies,
     ITypeSymbol ContainingType,
     InterceptableLocation? InterceptableLocation,
-    SemanticModel SemanticModel);
+    SemanticModel SemanticModel)
+{
+    public IReadOnlyList<ArgumentSyntax> CapturedArguments =>
+        Invocation.ArgumentList.Arguments.Take(Invocation.ArgumentList.Arguments.Count - 1).ToArray();
+}
