@@ -34,6 +34,11 @@ public sealed record Done<Res>(Res Value) : FetchStep<Res>;
 /// </summary>
 public sealed record Throw<Res>(Exception Exception) : FetchStep<Res>;
 
+/// <summary>
+/// A stale continuation resume that must be ignored by the scheduler.
+/// </summary>
+internal sealed record Stale<Res> : FetchStep<Res>;
+
 public static class FetchStep
 {
     /// <summary>
@@ -51,6 +56,7 @@ public static class FetchStep
                 new Blocked<B>(blocked.Requests.Select(request => request.Map(step => step.Map(f))).ToArray()),
             Done<A>(var value) => new Done<B>(f(value)),
             Throw<A>(var exception) => new Throw<B>(exception),
+            Stale<A> => new Stale<B>(),
             _ => throw new ArgumentOutOfRangeException(nameof(a))
         };
 
@@ -70,6 +76,7 @@ public static class FetchStep
                 new Blocked<B>(requests.Select(request => request.Map(step => step.Bind(f))).ToArray()),
             Done<A>(var value) => f(value),
             Throw<A>(var exception) => new Throw<B>(exception),
+            Stale<A> => new Stale<B>(),
             _ => throw new ArgumentOutOfRangeException(nameof(a))
         };
 
@@ -87,6 +94,7 @@ public static class FetchStep
                 new Blocked<T>(requests.Select(request => request.Map(next => next.Catch(handler))).ToArray()),
             Done<T> done => done,
             Throw<T>(var exception) => handler(exception),
+            Stale<T> => new Stale<T>(),
             _ => throw new ArgumentOutOfRangeException(nameof(step))
         };
 
@@ -102,34 +110,118 @@ public static class FetchStep
     /// <param name="f">The function that combines both completed values.</param>
     /// <returns>The combined fetch step.</returns>
     public static FetchStep<C> Zip<A, B, C>(this FetchStep<A> a, FetchStep<B> b, Func<A, B, C> f) =>
-        (a, b) switch
+        new ZipState<A, B, C>(a, b, f).Build();
+
+    private sealed class ZipState<A, B, C>
+    {
+        private readonly Func<A, B, C> _f;
+        private FetchStep<A> _left;
+        private FetchStep<B> _right;
+        private long _leftVersion;
+        private long _rightVersion;
+
+        public ZipState(FetchStep<A> left, FetchStep<B> right, Func<A, B, C> f)
         {
-            (Done<A>(var _a), Done<B>(var _b)) => new Done<C>(f(_a, _b)),
-            (Throw<A>(var exception), Done<B>) => new Throw<C>(exception),
-            (Done<A>, Throw<B>(var exception)) => new Throw<C>(exception),
-            (Throw<A>(var exception), Throw<B>) => new Throw<C>(exception),
-            (Throw<A>(var exception), Blocked<B>(var requests)) =>
-                new Blocked<C>(
-                    requests.Select(request => request.Map(step => step.Bind<B, C>(_ => new Throw<C>(exception)))).ToArray()),
-            (Blocked<A>(var requests), Throw<B>(var exception)) =>
-                new Blocked<C>(
-                    requests.Select(request => request.Map(step => step.Bind<A, C>(_ => new Throw<C>(exception)))).ToArray()),
-            (Blocked<A>(var requests), Done<B>(var _b)) =>
-                new Blocked<C>(requests.Select(request => request.Map(step => step.Map(_a => f(_a, _b)))).ToArray()),
-            (Done<A>(var _a), Blocked<B>(var requests)) =>
-                new Blocked<C>(requests.Select(request => request.Map(step => step.Map(_b => f(_a, _b)))).ToArray()),
-            (Blocked<A>(var requestsA), Blocked<B>(var requestsB)) =>
-                new Blocked<C>(
-                    requestsA.Select(request => request.Map(next => next.Zip(b, f)))
-                        .Concat(
-                            requestsB
-                                .Where(requestB => requestsA.All(requestA => !ReferenceEquals(requestA.IVar, requestB.IVar)))
-                                .Select(request => request.Map(next => a.Zip(next, f))))
-                        .GroupBy(request => request.IVar)
-                        .Select(group => group.First())
-                        .ToArray()),
-            _ => throw new ArgumentOutOfRangeException($"({nameof(a)},{nameof(b)}")
-        };
+            _left = left;
+            _right = right;
+            _f = f;
+        }
+
+        public FetchStep<C> Build() =>
+            (_left, _right) switch
+            {
+                (Stale<A>, _) or (_, Stale<B>) => new Stale<C>(),
+                (Done<A> left, Done<B> right) => new Done<C>(_f(left.Value, right.Value)),
+                (Throw<A> left, _) => new Throw<C>(left.Exception),
+                (_, Throw<B> right) => new Throw<C>(right.Exception),
+                (Blocked<A> left, Blocked<B> right) => BuildBlocked(left.Requests, right.Requests),
+                (Blocked<A> left, Done<B>) => BuildBlocked(left.Requests, []),
+                (Done<A>, Blocked<B> right) => BuildBlocked([], right.Requests),
+                _ => throw new ArgumentOutOfRangeException($"({nameof(_left)},{nameof(_right)})")
+            };
+
+        public FetchStep<C> Resume(
+            Continuation<A>? leftContinuation,
+            long leftVersion,
+            Continuation<B>? rightContinuation,
+            long rightVersion)
+        {
+            var applied = false;
+            if (leftContinuation is not null && leftVersion == _leftVersion)
+            {
+                _left = leftContinuation.Resume();
+                _leftVersion++;
+                applied = true;
+            }
+
+            if (rightContinuation is not null && rightVersion == _rightVersion)
+            {
+                _right = rightContinuation.Resume();
+                _rightVersion++;
+                applied = true;
+            }
+
+            return applied ? Build() : new Stale<C>();
+        }
+
+        private FetchStep<C> BuildBlocked(
+            IReadOnlyList<BlockedRequest<A>> leftRequests,
+            IReadOnlyList<BlockedRequest<B>> rightRequests)
+        {
+            var requests = new Dictionary<IVar, ZipRequest>();
+            foreach (var request in leftRequests)
+            {
+                if (!requests.TryGetValue(request.IVar, out var entry))
+                {
+                    entry = new ZipRequest(request.IVar);
+                    requests.Add(request.IVar, entry);
+                }
+
+                entry.Left ??= request.Continuation;
+            }
+
+            foreach (var request in rightRequests)
+            {
+                if (!requests.TryGetValue(request.IVar, out var entry))
+                {
+                    entry = new ZipRequest(request.IVar);
+                    requests.Add(request.IVar, entry);
+                }
+
+                entry.Right ??= request.Continuation;
+            }
+
+            return new Blocked<C>(
+                requests.Values
+                    .Select(entry => new BlockedRequest<C>(
+                        entry.IVar,
+                        new ZipContinuation<A, B, C>(
+                            this,
+                            entry.Left,
+                            _leftVersion,
+                            entry.Right,
+                            _rightVersion)))
+                    .ToArray());
+        }
+
+        private sealed class ZipRequest(IVar ivar)
+        {
+            public IVar IVar { get; } = ivar;
+            public Continuation<A>? Left { get; set; }
+            public Continuation<B>? Right { get; set; }
+        }
+    }
+
+    private sealed record ZipContinuation<A, B, C>(
+        ZipState<A, B, C> State,
+        Continuation<A>? Left,
+        long LeftVersion,
+        Continuation<B>? Right,
+        long RightVersion) : Continuation<C>
+    {
+        public override FetchStep<C> Resume() =>
+            State.Resume(Left, LeftVersion, Right, RightVersion);
+    }
 
     public static BlockedRequest<B> Map<A, B>(this BlockedRequest<A> request, Func<FetchStep<A>, FetchStep<B>> map) =>
         new(request.IVar, request.Continuation.Transform(map));

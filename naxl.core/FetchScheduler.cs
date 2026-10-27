@@ -16,19 +16,23 @@ internal sealed class FetchScheduler<Res>(IRuntime runtime, Action<FetchSchedule
 
         while (_queues.TryDequeueReady() is { } job)
         {
-                switch (job.Resume())
-                {
-                    case Done<Res>(var value):
-                        Report("completed");
-                        return new Completed<Res>(value);
+            switch (job.Resume())
+            {
+                case Done<Res>(var value):
+                    Report("completed");
+                    return new Completed<Res>(value);
 
                 case Throw<Res>(var exception):
                     throw exception;
 
-                    case Blocked<Res>(var requests):
-                        RegisterBlockedRequests(requests);
-                        Report("blocked");
-                        break;
+                case Stale<Res>:
+                    Report("stale");
+                    break;
+
+                case Blocked<Res>(var requests):
+                    RegisterBlockedRequests(requests);
+                    Report("blocked");
+                    break;
 
                 default:
                     throw new ArgumentOutOfRangeException();

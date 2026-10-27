@@ -319,3 +319,32 @@ public class FetchTests
             }));
     }
 }
+
+public class ZipPerformanceTests
+{
+    private sealed record IntRequest(int Id) : IRequest<int>;
+
+    [Test]
+    public async Task Traverse_shared_dependencies_do_not_explode()
+    {
+        Fetch<int> Branch(int i) =>
+            from shared in Fetch.Request(new IntRequest(1))
+            from dependent in Fetch.Request(new IntRequest(shared + 1))
+            from unique in Fetch.Request(new IntRequest(100 + i))
+            select shared + dependent + unique;
+
+        var fetch = Enumerable.Range(0, 11).Select(Branch).Traverse(x => x);
+
+        var snapshots = 0;
+        var result = await Runner.Execute<IReadOnlyList<int>, int>(
+            fetch,
+            request => Task.FromResult(((IntRequest)request).Id),
+            _ =>
+            {
+                if (++snapshots > 10_000)
+                    throw new InvalidOperationException($"Too many snapshots: {snapshots}");
+            });
+
+        Assert.That(result, Has.Count.EqualTo(11));
+    }
+}
