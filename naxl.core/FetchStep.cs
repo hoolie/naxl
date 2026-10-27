@@ -121,7 +121,12 @@ public static class FetchStep
             (Blocked<A>(var requestsA), Blocked<B>(var requestsB)) =>
                 new Blocked<C>(
                     requestsA.Select(request => request.Map(next => next.Zip(b, f)))
-                        .Concat(requestsB.Select(request => request.Map(next => a.Zip(next, f))))
+                        .Concat(
+                            requestsB
+                                .Where(requestB => requestsA.All(requestA => !ReferenceEquals(requestA.IVar, requestB.IVar)))
+                                .Select(request => request.Map(next => a.Zip(next, f))))
+                        .GroupBy(request => request.IVar)
+                        .Select(group => group.First())
                         .ToArray()),
             _ => throw new ArgumentOutOfRangeException($"({nameof(a)},{nameof(b)}")
         };

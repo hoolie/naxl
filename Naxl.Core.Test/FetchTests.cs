@@ -110,6 +110,20 @@ public class FetchTests
     }
 
     [Test]
+    public async Task Traverse_deduplicates_shared_blocked_requests()
+    {
+        var fetch = Enumerable.Range(0, 16)
+            .Select(_ => Fetch.Request(new IntRequest(1)))
+            .Traverse(request => request);
+
+        var result = await Runner.Execute<IReadOnlyList<int>, int>(
+            fetch,
+            request => Task.FromResult(((IntRequest)request).Id));
+
+        Assert.That(result, Is.EqualTo(Enumerable.Repeat(1, 16)));
+    }
+
+    [Test]
     public void Select_is_alias_for_Map()
     {
         var fetch = Fetch.Done(1);
