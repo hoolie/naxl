@@ -21,6 +21,11 @@ public sealed class IVar
 
     public bool IsCompleted => _result is not null;
 
+    /// <summary>
+    /// The completed request result, or <c>null</c> when the request has not completed yet.
+    /// </summary>
+    public RequestResult? Result => _result;
+
     public Option<RequestResult> TryGetResult() =>
         _result is { } result
             ? new Some<RequestResult>(result)

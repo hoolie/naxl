@@ -12,18 +12,20 @@ public static class Runner
     /// <param name="program">The fetch program to execute.</param>
     /// <param name="handler">The batch handler responsible for fulfilling blocked requests.</param>
     /// <param name="cancellationToken">A token used to cancel execution.</param>
+    /// <param name="runtime">An optional runtime to execute against. Pass one in to inspect the request/result cells after execution.</param>
     /// <returns>The final program result.</returns>
     public static async Task<Res> Execute<Res>(
         Fetch<Res> program,
         IRequestBatchHandler handler,
         Action<FetchSchedulerSnapshot>? observe = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IRuntime? runtime = null)
 
     {
-        var runtime = new InMemoryRuntime();
-        var scheduler = new FetchScheduler<Res>(runtime, observe);
+        var executionRuntime = runtime ?? new InMemoryRuntime();
+        var scheduler = new FetchScheduler<Res>(executionRuntime, observe);
         var inFlightDispatches = new List<DispatchHandle>();
-        scheduler.Enqueue(Continuation.Suspend(() => program(runtime)));
+        scheduler.Enqueue(Continuation.Suspend(() => program(executionRuntime)));
 
         while (true)
             switch (scheduler.Advance())
@@ -36,19 +38,19 @@ public static class Runner
                         requests,
                         scheduler.StartDispatch(
                             requests,
-                            batch => handler.ExecuteBatchAsync(batch, runtime, cancellationToken))));
+                            batch => handler.ExecuteBatchAsync(batch, executionRuntime, cancellationToken))));
                     break;
                 case Waiting<Res>:
                     if (inFlightDispatches.Count == 0)
                         throw new InvalidOperationException("Scheduler is waiting without dispatchable requests.");
 
-                    await WaitForActivity(runtime, inFlightDispatches, scheduler, cancellationToken);
+                    await WaitForActivity(executionRuntime, inFlightDispatches, scheduler, cancellationToken);
                     break;
                 case Runnable<Res>:
                     if (inFlightDispatches.Count == 0)
                         throw new InvalidOperationException("Scheduler has no runnable jobs or pending requests.");
 
-                    await WaitForActivity(runtime, inFlightDispatches, scheduler, cancellationToken);
+                    await WaitForActivity(executionRuntime, inFlightDispatches, scheduler, cancellationToken);
                     break;
                 default:
                     throw new ArgumentOutOfRangeException();
@@ -62,16 +64,18 @@ public static class Runner
     /// <typeparam name="T">The response type returned by the request function.</typeparam>
     /// <param name="program">The fetch program to execute.</param>
     /// <param name="fetch">The function used to resolve individual requests.</param>
+    /// <param name="runtime">An optional runtime to execute against. Pass one in to inspect the request/result cells after execution.</param>
     /// <returns>The final program result.</returns>
     public static async Task<Res> Execute<Res, T>(
         Fetch<Res> program,
         Func<IRequest<T>, Task<T>> fetch,
-        Action<FetchSchedulerSnapshot>? observe = null)
+        Action<FetchSchedulerSnapshot>? observe = null,
+        IRuntime? runtime = null)
     {
-        var runtime = new InMemoryRuntime();
-        var scheduler = new FetchScheduler<Res>(runtime, observe);
+        var executionRuntime = runtime ?? new InMemoryRuntime();
+        var scheduler = new FetchScheduler<Res>(executionRuntime, observe);
         var inFlightDispatches = new List<DispatchHandle>();
-        scheduler.Enqueue(Continuation.Suspend(() => program(runtime)));
+        scheduler.Enqueue(Continuation.Suspend(() => program(executionRuntime)));
 
         while (true)
             switch (scheduler.Advance())
@@ -90,11 +94,11 @@ public static class Runner
                             {
                                 try
                                 {
-                                    runtime.Succeed(req, await fetch((IRequest<T>)req));
+                                    executionRuntime.Succeed(req, await fetch((IRequest<T>)req));
                                 }
                                 catch (Exception ex)
                                 {
-                                    runtime.Fail(req, ex);
+                                    executionRuntime.Fail(req, ex);
                                 }
                             });
 
@@ -105,13 +109,13 @@ public static class Runner
                     if (inFlightDispatches.Count == 0)
                         throw new InvalidOperationException("Scheduler is waiting without dispatchable requests.");
 
-                    await WaitForActivity(runtime, inFlightDispatches, scheduler, CancellationToken.None);
+                    await WaitForActivity(executionRuntime, inFlightDispatches, scheduler, CancellationToken.None);
                     break;
                 case Runnable<Res>:
                     if (inFlightDispatches.Count == 0)
                         throw new InvalidOperationException("Scheduler has no runnable jobs or pending requests.");
 
-                    await WaitForActivity(runtime, inFlightDispatches, scheduler, CancellationToken.None);
+                    await WaitForActivity(executionRuntime, inFlightDispatches, scheduler, CancellationToken.None);
                     break;
                 default:
                     throw new ArgumentOutOfRangeException();
@@ -119,7 +123,7 @@ public static class Runner
     }
 
     private static async Task WaitForActivity<Res>(
-        InMemoryRuntime runtime,
+        IRuntime runtime,
         List<DispatchHandle> inFlightDispatches,
         FetchScheduler<Res> scheduler,
         CancellationToken cancellationToken)

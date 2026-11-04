@@ -16,6 +16,12 @@ public interface IRuntime : IRequestCompletionSink
     IVar GetOrAdd(IRequest key);
 
     /// <summary>
+    /// Gets a snapshot of all request cells created during execution, in creation order.
+    /// This is the observable view of the runtime's request/result cache.
+    /// </summary>
+    IReadOnlyList<IVar> Cells { get; }
+
+    /// <summary>
     /// Dequeues the next typed request completion, if any.
     /// </summary>
     Option<RequestCompletion> TakeCompleted();
