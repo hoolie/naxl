@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
@@ -57,7 +58,7 @@ internal static class GeneratedMethodRenderer
             sb.AppendLine("{");
         }
 
-        sb.Append("    public static partial class ").AppendLine(containingTypeName);
+        sb.Append("    ").Append(GetAccessibility(invocation.ContainingType)).Append(" static partial class ").AppendLine(containingTypeName);
         sb.AppendLine("    {");
 
         if (invocation.InterceptableLocation is not null)
@@ -86,4 +87,16 @@ internal static class GeneratedMethodRenderer
 
         return sb.ToString();
     }
+
+    private static string GetAccessibility(ITypeSymbol type) =>
+        type.DeclaredAccessibility switch
+        {
+            Accessibility.Public => "public",
+            Accessibility.Internal => "internal",
+            Accessibility.Private => "private",
+            Accessibility.Protected => "protected",
+            Accessibility.ProtectedOrInternal => "protected internal",
+            Accessibility.ProtectedAndInternal => "private protected",
+            _ => "internal"
+        };
 }

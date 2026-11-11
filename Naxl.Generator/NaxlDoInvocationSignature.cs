@@ -61,15 +61,17 @@ internal static class NaxlDoInvocationSignatures
 
     private static string GetReturnType(NaxlDoInvocationModel invocation)
     {
+        var invocationType = invocation.SemanticModel.GetTypeInfo(invocation.Invocation).Type
+            ?? invocation.SemanticModel.GetTypeInfo(invocation.Invocation).ConvertedType;
+
+        if (invocationType is not null)
+            return invocationType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+
         var methodDecl = invocation.Invocation.Parent?.Parent as MethodDeclarationSyntax;
         if (methodDecl?.ReturnType is { } returnType)
             return returnType.ToString();
 
-        var invocationType = invocation.SemanticModel.GetTypeInfo(invocation.Invocation).ConvertedType
-            ?? invocation.SemanticModel.GetTypeInfo(invocation.Invocation).Type;
-
-        return invocationType?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
-            ?? throw new InvalidOperationException("Unable to determine generated method return type");
+        throw new InvalidOperationException("Unable to determine generated method return type");
     }
 
     private static string GetInterceptorParameters(NaxlDoInvocationModel invocation)
@@ -92,6 +94,12 @@ internal static class NaxlDoInvocationSignatures
 
     private static string GetDelegateType(NaxlDoInvocationModel invocation)
     {
+        var lambdaType = invocation.SemanticModel.GetTypeInfo(invocation.Lambda).ConvertedType
+            ?? invocation.SemanticModel.GetTypeInfo(invocation.Lambda).Type;
+
+        if (lambdaType is not null)
+            return lambdaType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+
         var parameterTypes = GetLambdaParameterTypes(invocation);
         var returnType = GetReturnType(invocation);
 
