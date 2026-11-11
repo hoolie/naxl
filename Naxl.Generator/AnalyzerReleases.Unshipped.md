@@ -8,3 +8,4 @@
 | NAXL001 | Naxl.Generator | Error    | GeneratorDiagnostics |
 | NAXL002 | Naxl.Generator | Error    | GeneratorDiagnostics |
 | NAXL003 | Naxl.Generator | Error    | GeneratorDiagnostics |
+| NAXL004 | Naxl.Generator | Error    | GeneratorDiagnostics |

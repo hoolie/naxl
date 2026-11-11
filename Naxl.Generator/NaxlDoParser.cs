@@ -58,7 +58,7 @@ internal static class NaxlDoParser
         return dependencies.Map(parsedDependencies => new NaxlDoInvocationModel(
             Invocation: invocation,
             Lambda: lambdaArg,
-            Dependencies: parsedDependencies.ToArray(),
+            Dependencies: OptimizeDependencies.RewriteAnnotatedCalls(parsedDependencies, context.SemanticModel).ToArray(),
             ContainingType: containingType,
             InterceptableLocation: interceptableLocation,
             SemanticModel: context.SemanticModel));

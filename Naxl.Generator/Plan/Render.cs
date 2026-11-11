@@ -69,23 +69,34 @@ internal static partial class Plan
         var (rightBranchSyntax, rightBranchScope) = RenderBoundBranch(lambdaScope, inputScope, right.BindNode);
         var (zipBody, zipScope) = CreateZipExpression(leftBranchSyntax, leftBranchScope, rightBranchSyntax, rightBranchScope);
 
-        var bindLambda =
+        var collectionSelector =
             SimpleLambdaExpression(
                 Parameter(Identifier(carrierName)),
                 zipBody);
 
-        var bindCall =
+        var resultSelector =
+            ParenthesizedLambdaExpression(
+                ParameterList(
+                    SeparatedList([
+                        Parameter(Identifier("_")),
+                        Parameter(Identifier("__zip"))
+                    ])),
+                IdentifierName("__zip"));
+
+        var selectManyCall =
             InvocationExpression(
                     MemberAccessExpression(
                         SyntaxKind.SimpleMemberAccessExpression,
                         ParenthesizeIfNeeded(inputSyntax),
-                        IdentifierName("Bind")))
+                        IdentifierName("SelectMany")))
                 .WithArgumentList(
                     ArgumentList(
-                        SingletonSeparatedList(
-                            Argument(bindLambda))));
+                        SeparatedList([
+                            Argument(collectionSelector),
+                            Argument(resultSelector)
+                        ])));
 
-        result = (bindCall, zipScope);
+        result = (selectManyCall, zipScope);
         return true;
     }
 
@@ -96,25 +107,44 @@ internal static partial class Plan
     {
         var carrierName = GetCarrierName(inputScope);
         var lambdaScope = CreateLambdaScope(inputScope, carrierName);
-        var (mapCall, resultScope) = RenderBoundBranch(lambdaScope, inputScope, bindNode);
+        var boundName = bindNode.BoundName;
 
-        var bindLambda =
+        var boundSyntax = Rewrite(bindNode.Syntax, lambdaScope);
+        var projection = CreateAnonymousProjection(lambdaScope, boundName, IdentifierName(boundName));
+
+        var collectionSelector =
             SimpleLambdaExpression(
                 Parameter(Identifier(carrierName)),
-                mapCall);
+                boundSyntax);
 
-        var bindCall =
+        var resultSelector =
+            ParenthesizedLambdaExpression(
+                ParameterList(
+                    SeparatedList([
+                        Parameter(Identifier(carrierName)),
+                        Parameter(Identifier(boundName))
+                    ])),
+                projection);
+
+        var selectManyCall =
             InvocationExpression(
                     MemberAccessExpression(
                         SyntaxKind.SimpleMemberAccessExpression,
                         ParenthesizeIfNeeded(inputSyntax),
-                        IdentifierName("Bind")))
+                        IdentifierName("SelectMany")))
                 .WithArgumentList(
                     ArgumentList(
-                        SingletonSeparatedList(
-                            Argument(bindLambda))));
+                        SeparatedList([
+                            Argument(collectionSelector),
+                            Argument(resultSelector)
+                        ])));
 
-        return (bindCall, resultScope);
+        var resultScope = new Dictionary<string, string>(inputScope)
+        {
+            [bindNode.BoundName] = bindNode.BoundName
+        };
+
+        return (selectManyCall, resultScope);
     }
 
     private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderBoundBranch(

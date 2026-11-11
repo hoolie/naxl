@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Text;
@@ -32,6 +33,53 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
                         spc.ReportDiagnostic(error.ToDiagnostic(fallbackLocation: error.Location ?? GetFallbackLocation(parseResult)));
                 });
         });
+
+        var optimizeMethods =
+            context.SyntaxProvider.ForAttributeWithMetadataName(
+                NaxlOptimizeMethodParser.AttributeMetadataName,
+                static (node, _) => node is Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax,
+                static (ctx, _) => NaxlOptimizeMethodParser.TryParse(ctx));
+
+        var optimizeCallSites =
+            context.SyntaxProvider.CreateSyntaxProvider(
+                    static (node, _) => NaxlOptimizeCallSiteParser.IsCandidate(node),
+                    static (ctx, _) => NaxlOptimizeCallSiteParser.TryParse(ctx))
+                .Where(static site => site is not null)
+                .Collect();
+
+        context.RegisterSourceOutput(
+            optimizeMethods.Combine(optimizeCallSites),
+            static (spc, pair) => EmitOptimizedMethod(spc, pair.Left, pair.Right));
+    }
+
+    private static void EmitOptimizedMethod(
+        SourceProductionContext spc,
+        Result<NaxlOptimizeMethodModel, ImmutableList<GenerationError>> parseResult,
+        ImmutableArray<NaxlOptimizeCallSite?> callSites)
+    {
+        switch (parseResult)
+        {
+            case Success<NaxlOptimizeMethodModel, ImmutableList<GenerationError>> success:
+            {
+                var model = success.Value;
+                var locations = callSites
+                    .Where(static site => site is not null)
+                    .Select(static site => site!)
+                    .Where(site => site.Key == model.Key)
+                    .GroupBy(static site => site.Location.Data)
+                    .Select(static group => group.First().Location)
+                    .ToImmutableArray();
+
+                var source = OptimizedMethodRenderer.Render(model, locations);
+                var fileName = $"{model.ContainingTypeName}.{model.OptimizedMethodName}.g.cs";
+                spc.AddSource(fileName, SourceText.From(source, Encoding.UTF8));
+                break;
+            }
+            case Failure<NaxlOptimizeMethodModel, ImmutableList<GenerationError>> failure:
+                foreach (var error in failure.Error)
+                    spc.ReportDiagnostic(error.ToDiagnostic());
+                break;
+        }
     }
 
     private static Result<(string fileName, SourceText source), ImmutableList<GenerationError>> GenerateSource(

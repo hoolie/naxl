@@ -27,4 +27,12 @@ internal static class GeneratorDiagnostics
         category: "Naxl.Generator",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor InvalidOptimizeTarget = new(
+        id: "NAXL004",
+        title: "Invalid [Naxl.Core.Optimize] target",
+        messageFormat: "{0}",
+        category: "Naxl.Generator",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
 }
