@@ -12,6 +12,7 @@ internal sealed record NaxlOptimizeMethodModel(
     string Key,
     string ContainingNamespace,
     string ContainingTypeName,
+    string ContainingTypeDeclaration,
     string Accessibility,
     string ReturnType,
     string ParameterList,
@@ -48,11 +49,9 @@ internal static class NaxlOptimizeMethodParser
         return ClauseDependencies
             .FromQuerySyntaxClauses(parsedQuery, context.SemanticModel)
             .Bind<ImmutableList<ClauseDependencyModel>, NaxlOptimizeMethodModel, ImmutableList<GenerationError>>(dependencies =>
-                Plan.Build(
-                        ClauseDependencies.Optimize(
-                            OptimizeDependencies.RewriteAnnotatedCalls(dependencies, context.SemanticModel).ToArray()),
-                        [],
-                        new Empty())
+                PlanSegments.Build(
+                        QuerySegments.Split(
+                            OptimizeDependencies.RewriteAnnotatedCalls(dependencies, context.SemanticModel).ToArray()))
                     .Bind<PlanModel, NaxlOptimizeMethodModel, ImmutableList<GenerationError>>(plan =>
                     {
                         try
@@ -65,6 +64,7 @@ internal static class NaxlOptimizeMethodParser
                                     Key: GetKey(methodSymbol),
                                     ContainingNamespace: containingType.ContainingNamespace?.ToDisplayString() ?? string.Empty,
                                     ContainingTypeName: containingType.Name,
+                                    ContainingTypeDeclaration: GetContainingTypeDeclaration(containingType),
                                     Accessibility: GetAccessibility(containingType.DeclaredAccessibility),
                                     ReturnType: methodDecl.ReturnType.ToString(),
                                     ParameterList: methodDecl.ParameterList.ToString(),
@@ -96,6 +96,20 @@ internal static class NaxlOptimizeMethodParser
             .Select(static directive => directive.ToFullString().Trim())
             .Where(static directive => !string.IsNullOrWhiteSpace(directive))
             .ToArray();
+    }
+
+    private static string GetContainingTypeDeclaration(INamedTypeSymbol containingType)
+    {
+        var kind = containingType switch
+        {
+            { IsRecord: true, IsValueType: true } => "record struct",
+            { IsRecord: true } => "record",
+            { TypeKind: TypeKind.Struct } => "struct",
+            { TypeKind: TypeKind.Interface } => "interface",
+            _ => "class"
+        };
+
+        return containingType.IsStatic ? $"static partial {kind}" : $"partial {kind}";
     }
 
     private static string GetAccessibility(Accessibility accessibility) =>

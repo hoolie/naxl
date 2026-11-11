@@ -14,3 +14,6 @@ sealed record LetClause(
 sealed record SelectClause(
     SelectClauseSyntax Syntax) : QuerySyntaxClause;
 
+sealed record WhereClause(
+    WhereClauseSyntax Syntax) : QuerySyntaxClause;
+

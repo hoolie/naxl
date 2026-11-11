@@ -38,7 +38,8 @@ internal static class OptimizedMethodRenderer
             sb.AppendLine("{");
         }
 
-        sb.Append("    ").Append(model.Accessibility).Append(" static partial class ")
+        sb.Append("    ").Append(model.Accessibility).Append(' ')
+            .Append(model.ContainingTypeDeclaration).Append(' ')
             .AppendLine(model.ContainingTypeName);
         sb.AppendLine("    {");
 

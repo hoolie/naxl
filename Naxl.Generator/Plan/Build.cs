@@ -71,7 +71,10 @@ internal static partial class Plan
         PlanModel currentPlan) =>
         node switch
         {
-            FromDependency { DependsOn.Count: 0 } from => PlanResults.Success(new SourcePlan(from)),
+            FromDependency { DependsOn.Count: 0 } from => PlanResults.Success(
+                currentPlan is Empty
+                    ? new SourcePlan(from)
+                    : new BindPlan(currentPlan, from)),
             FromDependency from => PlanResults.Success(new BindPlan(currentPlan, from)),
             LetDependency let => PlanResults.Success(new MapPlan(currentPlan, let)),
             SelectDependency select => PlanResults.Success(new MapPlan(currentPlan, select)),

@@ -31,6 +31,10 @@ public static class QuerySyntaxClauses
                             letClause.Identifier.ValueText,
                             letClause),
 
+                    WhereClauseSyntax whereClause =>
+                        new WhereClause(
+                            whereClause),
+
                     // todo: yield warning for unsupported query clauses instead of returning null
                     _ => null
                 }),

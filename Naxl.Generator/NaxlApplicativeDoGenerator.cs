@@ -21,7 +21,7 @@ public sealed class NaxlApplicativeDoGenerator : IIncrementalGenerator
             var generationResult =
                 from parsedInvocation in parseResult
                 from createdSignature in NaxlDoInvocationSignatures.Create(parsedInvocation)
-                from builtPlan in Plan.Build(ClauseDependencies.Optimize(parsedInvocation.Dependencies), [], new Empty())
+                from builtPlan in PlanSegments.Build(QuerySegments.Split(parsedInvocation.Dependencies))
                 from generatedSource in GenerateSource(parsedInvocation, createdSignature, builtPlan)
                 select generatedSource;
 

@@ -13,6 +13,7 @@ internal class ClauseDependency
             LetDependency l => [l.BoundName],
             MergeDependency m => m.Children.SelectMany(GetBoundNames).ToArray(),
             SelectDependency => [],
+            WhereDependency => [],
             _ => throw new ArgumentOutOfRangeException(nameof(clause))
         };
 

@@ -22,6 +22,7 @@ internal static partial class Plan
                     { sourcePlan.Node.BoundName, sourcePlan.Node.BoundName }
                 }),
             ZipPlan zipPlan => RenderZip(zipPlan),
+            WherePlan wherePlan => RenderWhere(wherePlan),
             _ => throw new ArgumentOutOfRangeException(nameof(plan))
         };
 
@@ -53,21 +54,40 @@ internal static partial class Plan
         ZipPlan zipPlan,
         out (ExpressionSyntax Syntax, Dictionary<string, string> Scope) result)
     {
-        if (zipPlan.Left is not BindPlan left
-            || zipPlan.Right is not BindPlan right
-            || !Equals(left.Input, right.Input))
+        var leaves = FlattenLeaves(zipPlan);
+
+        if (leaves.Count < 2)
         {
             result = default;
             return false;
         }
 
-        var (inputSyntax, inputScope) = Render(left.Input);
+        var chains = leaves.Select(PeelBinds).ToArray();
+
+        if (chains.Any(static chain => chain.Binds.Count == 0))
+        {
+            result = default;
+            return false;
+        }
+
+        var input = chains[0].Input;
+
+        if (chains.Any(chain => !Equals(chain.Input, input)))
+        {
+            result = default;
+            return false;
+        }
+
+        var (inputSyntax, inputScope) = Render(input);
         var carrierName = GetCarrierName(inputScope);
         var lambdaScope = CreateLambdaScope(inputScope, carrierName);
 
-        var (leftBranchSyntax, leftBranchScope) = RenderBoundBranch(lambdaScope, inputScope, left.BindNode);
-        var (rightBranchSyntax, rightBranchScope) = RenderBoundBranch(lambdaScope, inputScope, right.BindNode);
-        var (zipBody, zipScope) = CreateZipExpression(leftBranchSyntax, leftBranchScope, rightBranchSyntax, rightBranchScope);
+        var (zipBody, zipScope) = RenderBoundChain(lambdaScope, inputScope, chains[0].Binds);
+        for (var i = 1; i < chains.Length; i++)
+        {
+            var (branchSyntax, branchScope) = RenderBoundChain(lambdaScope, inputScope, chains[i].Binds);
+            (zipBody, zipScope) = CreateZipExpression(zipBody, zipScope, branchSyntax, branchScope);
+        }
 
         var collectionSelector =
             SimpleLambdaExpression(
@@ -98,6 +118,50 @@ internal static partial class Plan
 
         result = (selectManyCall, zipScope);
         return true;
+    }
+
+    private static List<PlanModel> FlattenLeaves(PlanModel plan)
+    {
+        var leaves = new List<PlanModel>();
+        Visit(plan);
+        return leaves;
+
+        void Visit(PlanModel node)
+        {
+            if (node is ZipPlan zip)
+            {
+                Visit(zip.Left);
+                Visit(zip.Right);
+            }
+            else
+            {
+                leaves.Add(node);
+            }
+        }
+    }
+
+    private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderWhere(WherePlan wherePlan)
+    {
+        var (inputSyntax, inputScope) = Render(wherePlan.Input);
+        var carrierName = GetCarrierName(inputScope);
+        var lambdaScope = CreateLambdaScope(inputScope, carrierName);
+        var predicate = Rewrite(wherePlan.Node.Syntax, lambdaScope);
+
+        var whereCall =
+            InvocationExpression(
+                    MemberAccessExpression(
+                        SyntaxKind.SimpleMemberAccessExpression,
+                        ParenthesizeIfNeeded(inputSyntax),
+                        IdentifierName("Where")))
+                .WithArgumentList(
+                    ArgumentList(
+                        SingletonSeparatedList(
+                            Argument(
+                                SimpleLambdaExpression(
+                                    Parameter(Identifier(carrierName)),
+                                    predicate)))));
+
+        return (whereCall, new Dictionary<string, string>(inputScope));
     }
 
     private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderBindFromInput(
@@ -147,38 +211,53 @@ internal static partial class Plan
         return (selectManyCall, resultScope);
     }
 
-    private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderBoundBranch(
+    private static (PlanModel Input, IReadOnlyList<FromDependency> Binds) PeelBinds(PlanModel plan)
+    {
+        var binds = new List<FromDependency>();
+        var current = plan;
+
+        while (current is BindPlan bind)
+        {
+            binds.Insert(0, bind.BindNode);
+            current = bind.Input;
+        }
+
+        return (current, binds);
+    }
+
+    private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderBoundChain(
         Dictionary<string, string> lambdaScope,
         Dictionary<string, string> inputScope,
-        FromDependency bindNode)
+        IReadOnlyList<FromDependency> binds)
     {
-        var boundSyntax = Rewrite(bindNode.Syntax, lambdaScope);
-        var mapParam = bindNode.BoundName;
+        var first = binds[0];
+        var firstSyntax = Rewrite(first.Syntax, lambdaScope);
+        var firstProjection = CreateAnonymousProjection(lambdaScope, first.BoundName, IdentifierName(first.BoundName));
 
-        var projection = CreateAnonymousProjection(lambdaScope, mapParam, IdentifierName(mapParam));
-
-        var mapLambda =
-            SimpleLambdaExpression(
-                Parameter(Identifier(mapParam)),
-                projection);
-
-        var mapCall =
+        var firstMap =
             InvocationExpression(
                     MemberAccessExpression(
                         SyntaxKind.SimpleMemberAccessExpression,
-                        ParenthesizeIfNeeded(boundSyntax),
+                        ParenthesizeIfNeeded(firstSyntax),
                         IdentifierName("Map")))
                 .WithArgumentList(
                     ArgumentList(
                         SingletonSeparatedList(
-                            Argument(mapLambda))));
+                            Argument(
+                                SimpleLambdaExpression(
+                                    Parameter(Identifier(first.BoundName)),
+                                    firstProjection)))));
 
-        var resultScope = new Dictionary<string, string>(inputScope)
+        var scope = new Dictionary<string, string>(inputScope)
         {
-            [bindNode.BoundName] = bindNode.BoundName
+            [first.BoundName] = first.BoundName
         };
 
-        return (mapCall, resultScope);
+        var syntax = (ExpressionSyntax)firstMap;
+        for (var i = 1; i < binds.Count; i++)
+            (syntax, scope) = RenderBindFromInput(syntax, scope, binds[i]);
+
+        return (syntax, scope);
     }
 
     private static (ExpressionSyntax Syntax, Dictionary<string, string> Scope) RenderMapFromInput(

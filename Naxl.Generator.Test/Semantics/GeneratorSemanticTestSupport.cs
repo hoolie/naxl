@@ -48,8 +48,7 @@ internal static class GeneratorSemanticTestSupport
             _ => throw new InvalidOperationException($"Could not parse dependencies for '{methodName}'.")
         };
 
-        var optimized = ClauseDependencies.Optimize(dependencies.ToArray());
-        var plan = Plan.Build(optimized, [], new Empty()) switch
+        var plan = PlanSegments.Build(QuerySegments.Split(dependencies)) switch
         {
             Success<PlanModel, System.Collections.Immutable.ImmutableList<GenerationError>> success => success.Value,
             Failure<PlanModel, System.Collections.Immutable.ImmutableList<GenerationError>> failure => throw new InvalidOperationException(string.Join(Environment.NewLine, failure.Error.Select(error => error.Message))),

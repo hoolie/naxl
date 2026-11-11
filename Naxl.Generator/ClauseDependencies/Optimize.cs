@@ -19,10 +19,18 @@ internal static partial class ClauseDependencies
             .SelectMany(dependency => ClauseDependency.GetBoundNames(dependency).Select(boundName => (boundName, dependency)))
             .ToDictionary(x => x.boundName, x => x.dependency);
 
-        return dependencies
-            .Where(IsSingleDependencyEffectful)
-            .Select(next => (current: providersByBoundName[next.DependsOn[0]], next))
-            .FirstOrDefault(pair => CanMerge(pair.current, pair.next, dependencies));
+        foreach (var next in dependencies.Where(IsSingleDependencyEffectful))
+        {
+            // Dependencies may reference names bound before the current segment (e.g. across a
+            // `where` barrier); those have no provider here and can never be merged in this segment.
+            if (!providersByBoundName.TryGetValue(next.DependsOn[0], out var current))
+                continue;
+
+            if (CanMerge(current, next, dependencies))
+                return (current, next);
+        }
+
+        return default;
     }
 
     private static bool CanMerge(

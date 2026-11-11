@@ -55,6 +55,7 @@ internal static class OptimizeDependencies
             FromDependency fromDep => fromDep with { Syntax = Visit(rewriter, fromDep.Syntax) },
             LetDependency let => let with { Syntax = Visit(rewriter, let.Syntax) },
             SelectDependency select => select with { Syntax = Visit(rewriter, select.Syntax) },
+            WhereDependency where => where with { Syntax = Visit(rewriter, where.Syntax) },
             MergeDependency merge => merge with
             {
                 Children = merge.Children.Select(child => Rewrite(child, rewriter)).ToArray()

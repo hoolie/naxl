@@ -24,6 +24,7 @@ internal static partial class ClauseDependencies
         {
             FromClause fromClause => ParseFromClause(fromClause, semanticModel, state),
             LetClause letClause => ParseLetClause(letClause, semanticModel, state),
+            WhereClause whereClause => ParseWhereClause(whereClause, semanticModel, state),
             SelectClause selectClause => ParseSelectClause(selectClause, semanticModel, state),
             _ => ParseResults.UnsupportedClause<ParseState>(clause.GetType().Name)
         };
@@ -94,6 +95,23 @@ internal static partial class ClauseDependencies
         });
     }
 
+    private static Result<ParseState, ImmutableList<GenerationError>> ParseWhereClause(
+        WhereClause whereClause,
+        SemanticModel semanticModel,
+        ParseState state)
+    {
+        var dependsOn = FindReferencedBoundSymbols(whereClause.Syntax.Condition, semanticModel, state.BoundSymbols)
+            .Select(symbol => state.BoundSymbols[symbol])
+            .Distinct()
+            .ToImmutableArray();
+
+        return ParseResults.Success(state with
+        {
+            Dependencies = state.Dependencies.Add(new WhereDependency(
+                whereClause.Syntax.Condition,
+                dependsOn))
+        });
+    }
 
     private static IReadOnlyList<ISymbol> FindReferencedBoundSymbols(
         ExpressionSyntax expression,

@@ -30,6 +30,12 @@ internal sealed record SelectDependency(
     : ProjectionDependency(Syntax, DependsOn);
 
 
+internal sealed record WhereDependency(
+    ExpressionSyntax Syntax,
+    IReadOnlyList<string> DependsOn)
+    : ProjectionDependency(Syntax, DependsOn);
+
+
 
 internal sealed record MergeDependency(
     IReadOnlyList<ClauseDependencyModel> Children,
